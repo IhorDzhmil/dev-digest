@@ -50,6 +50,9 @@ is unreliable in some IDE integrations — read them explicitly when in doubt.
 ## Gotchas
 - **Not a monorepo workspace.** Each package installs on its own. `client` and
   `server` use **pnpm**; `reviewer-core` and `e2e` use **npm** (`package-lock.json`).
+- **pnpm is pinned to 10.x** via `packageManager` (use corepack). pnpm 11+ ignores the
+  `pnpm.overrides` in `client/package.json` (security pins), rewrites the lockfile and
+  creates `pnpm-workspace.yaml` — if that happens, revert and reinstall with pnpm 10.
 - **Zod contracts exist in TWO vendored copies that have already diverged:**
   `server/src/vendor/shared` (also used by reviewer-core via tsconfig alias) and
   `client/src/vendor/shared`. A contract change must be applied to both.
