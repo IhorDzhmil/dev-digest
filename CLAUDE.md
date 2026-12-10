@@ -78,3 +78,5 @@ is unreliable in some IDE integrations — read them explicitly when in doubt.
 ## Before you finish
 On completion of a coding task, update `INSIGHTS.md` via the `engineering-insights` skill
 (also mid-task, right after something non-obvious). Zero entries is fine. **Do not skip this step.**
+If the task implemented a spec in `<part>/specs/`, set its Status → done (also in `specs/README.md`)
+and mark each acceptance criterion covered by a passing test with ✅ (not `[x]`).

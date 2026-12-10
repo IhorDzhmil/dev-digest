@@ -15,6 +15,9 @@ import {
   Settings,
   Repo,
   PrDetail,
+  PrMeta,
+  RunStats,
+  RunSummary,
 } from '@devdigest/shared';
 
 /**
@@ -206,5 +209,52 @@ describe('platform DTOs', () => {
         commits: [],
       }),
     ).not.toThrow();
+  });
+
+  it('AC-S7: RunSummary accepts cost_usd as number or null, rejects a missing field', () => {
+    const base = {
+      run_id: 'r1',
+      agent_id: 'a1',
+      agent_name: 'Security',
+      provider: 'openai',
+      model: 'gpt-4.1',
+      status: 'done',
+      error: null,
+      duration_ms: 1000,
+      tokens_in: 100,
+      tokens_out: 50,
+      findings_count: 0,
+      grounding: '0/0 passed',
+      ran_at: '2026-06-11T18:44:34.000Z',
+      score: 90,
+      blockers: 0,
+    };
+    expect(RunSummary.parse({ ...base, cost_usd: 0.0013 }).cost_usd).toBe(0.0013);
+    expect(RunSummary.parse({ ...base, cost_usd: null }).cost_usd).toBeNull();
+    expect(() => RunSummary.parse(base)).toThrow();
+  });
+
+  it('AC-S7: RunStats parses with and without cost_usd (old traces)', () => {
+    const stats = { duration_ms: 1, tokens_in: 1, tokens_out: 1, findings: 0, grounding: '0/0 passed' };
+    expect(RunStats.parse({ ...stats, cost_usd: 0.012 }).cost_usd).toBe(0.012);
+    expect(() => RunStats.parse({ ...stats, cost_usd: null })).not.toThrow();
+    expect(() => RunStats.parse(stats)).not.toThrow();
+  });
+
+  it('AC-S7: PrMeta parses with and without cost_usd', () => {
+    const pr = {
+      number: 482,
+      title: 't',
+      author: 'a',
+      branch: 'b',
+      base: 'main',
+      head_sha: 'sha',
+      additions: 1,
+      deletions: 0,
+      files_count: 1,
+      status: 'needs_review',
+    };
+    expect(PrMeta.parse({ ...pr, cost_usd: 0.012 }).cost_usd).toBe(0.012);
+    expect(() => PrMeta.parse(pr)).not.toThrow();
   });
 });

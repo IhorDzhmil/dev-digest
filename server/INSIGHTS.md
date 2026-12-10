@@ -14,7 +14,11 @@ promote it to CLAUDE.md (Gotchas). Written by the `engineering-insights` skill
 
 ## What Works
 <!-- Approaches and solutions that worked here, and why the obvious one didn't. -->
-_None yet._
+
+### 2026-12-10 — Testing a migration's upgrade path on pre-existing rows
+**Evidence:** `server/test/helpers/pg.ts:70` (`migrateUpTo`) · `server/test/migration-run-cost.it.test.ts:48` · `cd server && pnpm exec vitest run migration-run-cost` → 3 passed
+**Lesson:** `runMigrations` (drizzle `migrate()`) always applies the whole migrations folder, so `startPg()` can't seed "legacy" rows before a new migration runs. `migrateUpTo(url, tag)` copies the migrations to a tmp dir with `meta/_journal.json` truncated at `tag`. A later full `runMigrations(url)` then applies only the remaining migrations.
+**Do:** For a migration that alters an existing table: `migrateUpTo(url, '<previous tag>')` → insert old-shape rows → `runMigrations(url)` → assert the data survived. Reuse the helper and never edit the real journal.
 
 ## What Doesn't Work
 <!-- Dead ends and antipatterns. Most often skipped, most valuable. -->
@@ -34,7 +38,9 @@ _None yet._
 
 ## Session Notes
 <!-- One dated 2–4 line summary per wrap-up. -->
-_None yet._
+
+### 2026-12-10 — Run cost badge (agent_runs.cost_usd)
+reviewer-core already returned `costUsd`, and now the server stores it: migration 0010 adds the column as `doublePrecision`, so Drizzle returns a number. The runs, trace and PR-list contracts expose it as `cost_usd`, and the client shows it with `RunCostBadge`. Specs: `server/specs/001-run-cost.md`, `client/specs/001-run-cost.md`. See "Testing a migration's upgrade path on pre-existing rows".
 
 ## Open Questions
 <!-- - [ ] YYYY-MM-DD — question (evidence: ...) -->

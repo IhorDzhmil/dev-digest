@@ -6,6 +6,6 @@ name it `<NNN>-<slug>.md`, and add it to the index below. Keep the status curren
 
 ## Index
 
-| # | Spec | Status | Milestone |
-|---|------|--------|-----------|
-| — | _none yet_ | — | — |
+| # | Spec | Status |
+|---|------|--------|
+| — | _none yet_ | — |
