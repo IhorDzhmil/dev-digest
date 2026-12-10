@@ -30,6 +30,7 @@ function run(o: Partial<RunSummary>): RunSummary {
     ran_at: "2026-06-11T18:44:34.000Z",
     score: null,
     blockers: null,
+    cost_usd: null,
     ...o,
   };
 }
@@ -71,5 +72,33 @@ describe("RunHistory — outcome badge", () => {
   it("a running run reads 'running'", () => {
     renderRuns([run({ status: "running", score: null, blockers: null })]);
     expect(screen.getByText("running")).toBeInTheDocument();
+  });
+});
+
+describe("AC-C4 — timeline cost line", () => {
+  it("AC-C4: a done run shows the full cost badge '9,119 tok · $0.0013'", () => {
+    renderRuns([run({ status: "done", tokens_in: 9000, tokens_out: 119, cost_usd: 0.0013, score: 90, blockers: 0 })]);
+    expect(screen.getByText("9,119 tok · $0.0013")).toBeInTheDocument();
+  });
+
+  it("AC-C4: a done run with cost_usd null shows '—' next to its tokens", () => {
+    renderRuns([run({ status: "done", tokens_in: 9000, tokens_out: 119, cost_usd: null, score: 90, blockers: 0 })]);
+    expect(screen.getByText(/9,119 tok · —/)).toBeInTheDocument();
+  });
+
+  it("AC-C4: a failed run shows no cost badge", () => {
+    renderRuns([run({ status: "failed", error: "boom", cost_usd: null, tokens_in: 9000, tokens_out: 119 })]);
+    expect(screen.queryByText(/tok ·/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$/)).not.toBeInTheDocument();
+  });
+
+  it("AC-C4: a running run shows no cost badge", () => {
+    renderRuns([run({ status: "running", cost_usd: 0.0013, tokens_in: 9000, tokens_out: 119 })]);
+    expect(screen.queryByText(/tok ·/)).not.toBeInTheDocument();
+  });
+
+  it("AC-C4: a cancelled run shows no cost badge", () => {
+    renderRuns([run({ status: "cancelled", cost_usd: 0.0013, tokens_in: 9000, tokens_out: 119 })]);
+    expect(screen.queryByText(/tok ·/)).not.toBeInTheDocument();
   });
 });

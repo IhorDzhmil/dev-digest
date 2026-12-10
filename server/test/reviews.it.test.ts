@@ -4,7 +4,7 @@ import { waitForPrRuns } from './helpers/runs.js';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/platform/config.js';
 import { seed } from '../src/db/seed.js';
-import { MockLLMProvider, MockEmbedder, MockGitClient } from '../src/adapters/mocks.js';
+import { MockLLMProvider, MockEmbedder, MockGitClient, MockGitHubClient } from '../src/adapters/mocks.js';
 import * as t from '../src/db/schema.js';
 import { eq } from 'drizzle-orm';
 import type { Review } from '@devdigest/shared';
@@ -297,6 +297,175 @@ d('A2 reviews + agents (Testcontainers pg)', () => {
     ).json();
     // seed has 2 enabled agents; we may have created more above in this PR's ws.
     expect(body.runs.length).toBeGreaterThanOrEqual(2);
+    await app.close();
+  });
+});
+
+/** Mock LLM whose completions always fail — used for the failed-run cost case. */
+class FailingLLM extends MockLLMProvider {
+  async complete(): Promise<never> {
+    throw new Error('mock provider exploded');
+  }
+  async completeStructured(): Promise<never> {
+    throw new Error('mock provider exploded');
+  }
+}
+
+d('Run cost (AC-S2..S6, Testcontainers pg)', () => {
+  let pg: PgFixture;
+  let workspaceId: string;
+
+  beforeAll(async () => {
+    pg = await startPg();
+    await seed(pg.handle.db);
+    const [ws] = await pg.handle.db.select().from(t.workspaces);
+    workspaceId = ws!.id;
+  });
+  afterAll(async () => {
+    await pg?.stop();
+  });
+
+  function appWith(llm: MockLLMProvider, github = false) {
+    return buildApp({
+      config: config(),
+      db: pg.handle.db,
+      overrides: {
+        embedder: new MockEmbedder(),
+        git: new MockGitClient({ diff: DIFF }),
+        ...(github ? { github: new MockGitHubClient() } : {}),
+        llm: { openai: llm },
+      },
+    });
+  }
+
+  async function createAgent(app: Awaited<ReturnType<typeof appWith>>, name: string) {
+    return (
+      await app.inject({
+        method: 'POST',
+        url: '/agents',
+        payload: { name, provider: 'openai', model: 'gpt-4.1', system_prompt: 'sec' },
+      })
+    ).json();
+  }
+
+  /** Insert a run row directly, so ran_at / cost_usd can be controlled. */
+  async function insertRun(
+    prId: string,
+    o: { status: string; ranAt: string; costUsd: number | null },
+  ): Promise<string> {
+    const [row] = await pg.handle.db
+      .insert(t.agentRuns)
+      .values({
+        workspaceId,
+        prId,
+        provider: 'openai',
+        model: 'gpt-4.1',
+        status: o.status,
+        ranAt: new Date(o.ranAt),
+        costUsd: o.costUsd,
+      })
+      .returning();
+    return row!.id;
+  }
+
+  it('AC-S2: successful run stores cost_usd = sum of mock LLM calls, with no extra calls', async () => {
+    const llm = new MockLLMProvider('openai', { structured: REVIEW_FIXTURE });
+    const app = await appWith(llm);
+    const { pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
+    const agent = await createAgent(app, 'CostOk');
+
+    const completionsBefore = llm.calls.filter(
+      (c) => c.method === 'complete' || c.method === 'completeStructured',
+    ).length;
+    const body = (
+      await app.inject({ method: 'POST', url: `/pulls/${pr.id}/review`, payload: { agentId: agent.id } })
+    ).json();
+    const [run] = await waitForPrRuns(pg.handle.db, pr.id, { expected: 1 });
+
+    const completions = llm.calls.filter(
+      (c) => c.method === 'complete' || c.method === 'completeStructured',
+    ).length - completionsBefore;
+    // one completion per mock call; each costs 0.001 (MockLLMProvider)
+    expect(completions).toBeGreaterThan(0);
+    expect(run!.costUsd).toBeGreaterThan(0);
+    expect(run!.costUsd).toBeCloseTo(0.001 * completions, 10);
+    expect(body.runs[0].run_id).toBe(run!.id);
+    await app.close();
+  });
+
+  it('AC-S3: failed run stores null cost', async () => {
+    const app = await appWith(new FailingLLM('openai'));
+    const { pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
+    const agent = await createAgent(app, 'CostFail');
+
+    await app.inject({ method: 'POST', url: `/pulls/${pr.id}/review`, payload: { agentId: agent.id } });
+    const [run] = await waitForPrRuns(pg.handle.db, pr.id, { expected: 1 });
+    expect(run!.status).toBe('failed');
+    expect(run!.costUsd).toBeNull();
+    await app.close();
+  });
+
+  it('AC-S4: GET /pulls/:id/runs returns cost_usd for each run', async () => {
+    const app = await appWith(new MockLLMProvider('openai', { structured: REVIEW_FIXTURE }));
+    const { pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
+    const agent = await createAgent(app, 'CostList');
+    await app.inject({ method: 'POST', url: `/pulls/${pr.id}/review`, payload: { agentId: agent.id } });
+    await waitForPrRuns(pg.handle.db, pr.id, { expected: 1 });
+
+    const runs = (await app.inject({ method: 'GET', url: `/pulls/${pr.id}/runs` })).json();
+    expect(runs).toHaveLength(1);
+    expect(runs[0].status).toBe('done');
+    expect(typeof runs[0].cost_usd).toBe('number');
+    expect(runs[0].cost_usd).toBeGreaterThan(0);
+    await app.close();
+  });
+
+  it('AC-S5: GET /runs/:id/trace returns stats.cost_usd for a new run', async () => {
+    const app = await appWith(new MockLLMProvider('openai', { structured: REVIEW_FIXTURE }));
+    const { pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
+    const agent = await createAgent(app, 'CostTrace');
+    const body = (
+      await app.inject({ method: 'POST', url: `/pulls/${pr.id}/review`, payload: { agentId: agent.id } })
+    ).json();
+    await waitForPrRuns(pg.handle.db, pr.id, { expected: 1 });
+
+    const trace = (await app.inject({ method: 'GET', url: `/runs/${body.runs[0].run_id}/trace` })).json();
+    expect(typeof trace.stats.cost_usd).toBe('number');
+    expect(trace.stats.cost_usd).toBeGreaterThan(0);
+    await app.close();
+  });
+
+  it('AC-S6: GET /repos/:id/pulls returns cost of the latest done run (newer ran_at wins)', async () => {
+    const app = await appWith(new MockLLMProvider('openai'), true);
+    const { repo, pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-01-01T00:00:00Z', costUsd: 0.002 });
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-02-01T00:00:00Z', costUsd: 0.005 });
+    // newer but not done → ignored
+    await insertRun(pr.id, { status: 'failed', ranAt: '2026-03-01T00:00:00Z', costUsd: null });
+
+    const pulls = (await app.inject({ method: 'GET', url: `/repos/${repo.id}/pulls` })).json();
+    const row = pulls.find((p: { number: number }) => p.number === pr.number);
+    expect(row.cost_usd).toBeCloseTo(0.005, 10);
+    await app.close();
+  });
+
+  it('AC-S6: PR without runs → cost_usd null', async () => {
+    const app = await appWith(new MockLLMProvider('openai'), true);
+    const { repo, pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
+    const pulls = (await app.inject({ method: 'GET', url: `/repos/${repo.id}/pulls` })).json();
+    const row = pulls.find((p: { number: number }) => p.number === pr.number);
+    expect(row.cost_usd).toBeNull();
+    await app.close();
+  });
+
+  it('AC-S6: latest done run with cost_usd NULL → cost_usd null', async () => {
+    const app = await appWith(new MockLLMProvider('openai'), true);
+    const { repo, pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-01-01T00:00:00Z', costUsd: 0.002 });
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-02-01T00:00:00Z', costUsd: null });
+    const pulls = (await app.inject({ method: 'GET', url: `/repos/${repo.id}/pulls` })).json();
+    const row = pulls.find((p: { number: number }) => p.number === pr.number);
+    expect(row.cost_usd).toBeNull();
     await app.close();
   });
 });
