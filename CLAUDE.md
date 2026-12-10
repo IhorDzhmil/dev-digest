@@ -43,7 +43,8 @@ is unreliable in some IDE integrations — read them explicitly when in doubt.
   (the end-to-end flow "import PR → findings in UI").
 - Read `TESTING.md` when adding/moving tests or touching `.github/workflows/`.
 - Read `docs/agent-prompts/README.md` when editing built-in agent prompts or model choice.
-- Read `<part>/INSIGHTS.md` before non-trivial work in that part.
+- Before any work, read the nearest `INSIGHTS.md` (and the root one) — treat it as
+  high-confidence guidance unless told otherwise; re-check cited `file:line` before relying on it.
 - Read `<part>/specs/` when implementing a planned feature; start new features
   from `<part>/specs/_TEMPLATE.md`.
 
@@ -70,7 +71,10 @@ is unreliable in some IDE integrations — read them explicitly when in doubt.
 - `.env`, `~/.devdigest/secrets.json` — secrets.
 
 ## Working rules
-- Found a non-obvious lesson that cost time? Append it to `<part>/INSIGHTS.md`.
-- Stage files you create right away (`git add <path>`), unless they are private or
+- Stage files you create or modify right away (`git add <path>`), unless they are private or
   sensitive (`.env`, secrets, keys, local tool configs).
 - Keep this file ≤ 100 lines. Link to docs; don't paste them here.
+
+## Before you finish
+On completion of a coding task, update `INSIGHTS.md` via the `engineering-insights` skill
+(also mid-task, right after something non-obvious). Zero entries is fine. **Do not skip this step.**
