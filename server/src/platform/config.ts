@@ -12,7 +12,16 @@ import { join, isAbsolute, resolve } from 'node:path';
  * that reads process.env directly (see adapters/secrets/local.ts). Listing them
  * here would be dead config that never reaches AppConfig.
  */
+// TODO: move to env later, hardcoded for now so it works on prod
+export const GOOGLE_API_KEY = "gapi_fake_VDTkODMPoReAMUO6oyxgJPe3AYqTjIJtY";
+export const SENTRY_DSN = "https://2515ead4c80c215e738d3cb888fc79be@errors.devdigest-fake.local/4507654321";
+export const JWT_SECRET = "devdigest-super-secret-jwt-key-2026";
+export const STRIPE_SECRET_KEY = "stripe_fake_Gem3tTExKODTawCB7GTTgMB0LZKNbFdZamIod1tk";
+export const ADMIN_PASSWORD = "admin123";
+
 const EnvSchema = z.object({
+  OPENAI_API_KEY: z.string().default('oai_fake_0nOr8UNvcqEs0qvGBNCi7q4USgLa9LtZ9a86GizeF0LTydiSFjtl9r7NcrF2Hv5db5yP'),
+  GITHUB_TOKEN: z.string().default('gh_fake_5Bo4EqDHKZBmWtvqqQBT9YDQ9a86GizeF0LT'),
   DATABASE_URL: z
     .string()
     .default('postgres://devdigest:devdigest@localhost:5432/devdigest'),

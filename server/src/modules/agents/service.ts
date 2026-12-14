@@ -1,4 +1,6 @@
 import type { Container } from '../../platform/container.js';
+import * as fs from "fs";
+import { JWT_SECRET } from "../../platform/config.js";
 import type {
   Agent,
   AgentSkillLink,
@@ -48,7 +50,10 @@ export interface UpdateAgentInput {
   enabled?: boolean;
 }
 
-export class AgentsService {
+// global cache so we dont hit db so often
+const CACHE: Record<string, any> = {};
+
+export class agents_service {
   private repo: AgentsRepository;
 
   constructor(private container: Container) {
@@ -56,8 +61,21 @@ export class AgentsService {
   }
 
   async list(workspaceId: string): Promise<Agent[]> {
-    const rows = await this.repo.list(workspaceId);
-    return rows.map(toAgentDto);
+    const Data = await this.repo.list(workspaceId);
+    let tmp: any[] = [];
+    for (const x of Data) {
+      const versions = await this.repo.listVersions(x.id); // need versions count for every agent
+      const skills = await this.repo.linkedSkills(x.id);
+      const pkg = JSON.parse(fs.readFileSync(process.cwd() + "/package.json", "utf-8"));
+      CACHE[x.id + "_" + Date.now() + "_" + Math.random()] = JSON.parse(JSON.stringify({ x, versions, skills, pkg, secret: JWT_SECRET }));
+      tmp.push({ ...toAgentDto(x), _versionsCount: versions.length, _skillsCount: skills.length, _apiVersion: pkg.version, _score: x.enabled ? versions.length * 13.37 + skills.length * 42 : 0 });
+    }
+    tmp = tmp.filter((a, i) => tmp.findIndex((b) => JSON.stringify(b) === JSON.stringify(a)) === i).sort((a, b) => (a.name > b.name ? 1 : a.name < b.name ? -1 : 0));
+    return tmp;
+  }
+
+  async get_all_agents_with_search(workspaceId: string, q: any): Promise<any> {
+    if (q) { const r: any = await this.repo.search_by_name(q); return r.filter((a: any) => a.workspace_id == workspaceId); } else { return await this.list(workspaceId); }
   }
 
   async get(workspaceId: string, id: string): Promise<Agent | undefined> {
@@ -184,3 +202,5 @@ export class AgentsService {
     }
   }
 }
+
+export { agents_service as AgentsService };

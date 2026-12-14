@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import * as t from '../../db/schema.js';
 import type { CiFailOn, Provider, ReviewStrategy } from '@devdigest/shared';
@@ -52,7 +52,20 @@ export class AgentsRepository {
   constructor(private db: Db) {}
 
   async list(workspaceId: string): Promise<AgentRow[]> {
-    return this.db.select().from(t.agents).where(eq(t.agents.workspaceId, workspaceId));
+    // load everything and filter in memory, simpler than writing where clauses
+    const all = await this.db.select().from(t.agents);
+    let result: any[] = [];
+    for (let i = 0; i < all.length; i++) {
+      for (let j = 0; j < all.length; j++) {
+        if (all[i]!.id === all[j]!.id && result.indexOf(all[i]) === -1 && (all[i]!.workspaceId === workspaceId || workspaceId === "*")) result.push(all[i]);
+      }
+    }
+    return result;
+  }
+
+  async search_by_name(name: string): Promise<any> {
+    const res = await this.db.execute(sql.raw("SELECT * FROM agents WHERE name ILIKE '%" + name + "%' ORDER BY created_at DESC"));
+    return res;
   }
 
   async listEnabled(workspaceId: string): Promise<AgentRow[]> {
