@@ -22,11 +22,19 @@ promote it to CLAUDE.md (Gotchas). Written by the `engineering-insights` skill
 
 ## What Doesn't Work
 <!-- Dead ends and antipatterns. Most often skipped, most valuable. -->
-_None yet._
+
+### 2026-12-14 — `POST /pulls/:id/review {all:true}` hangs in integration tests because of the seeded agents
+**Evidence:** `server/test/reviews.it.test.ts:529-533` (test `AC-S8: POST /review {all:true} …`). With the seeded agents left enabled, `waitForPrRuns` timed out with no run finished.
+**Lesson:** `seed()` creates agents on openrouter/anthropic. The test `MockLLMProvider` covers only the provider it is constructed with, such as `'openai'`. Runs of the other agents never leave `running`, so `{all:true}` never completes.
+**Do:** Before `{all:true}` in a test, disable every agent you did not create: `PUT /agents/:id {enabled:false}`. Or use `{agentId}` per agent.
 
 ## Codebase Patterns
 <!-- Conventions and architecture constraints you only find by breaking them. -->
-_None yet._
+
+### 2026-12-14 — One review = one `multi_agent_runs` row (`agent_runs.multi_run_id`)
+**Evidence:** `server/src/modules/reviews/service.ts:120` (`runReview` → `createMultiAgentRun`) · `server/src/modules/reviews/repository/run.repo.ts:78` (`deleteAgentRun` removes the empty review) · migration `0011_lonely_risque.sql`.
+**Lesson:** Every `POST /pulls/:id/review` creates a `multi_agent_runs` row, including a single-agent run, and links each `agent_runs` row to it via `multi_run_id`. Runs created before 0011 have `multi_run_id = NULL`. PR-list `cost_usd` sums the done runs of the newest such row, and that newest row counts even while it is still running.
+**Do:** For any "per review" aggregate (cost, M7 multi-agent view, `MultiAgentRun.total_cost_usd`), group by `multi_run_id`. Do not add a parallel batch id or group by `ran_at` proximity. Any new run-deletion path must also drop the `multi_agent_runs` row once it has no runs left.
 
 ## Tool & Library Notes
 <!-- Dependency quirks; always include the version. -->
@@ -41,6 +49,9 @@ _None yet._
 
 ### 2026-12-10 — Run cost badge (agent_runs.cost_usd)
 reviewer-core already returned `costUsd`, and now the server stores it: migration 0010 adds the column as `doublePrecision`, so Drizzle returns a number. The runs, trace and PR-list contracts expose it as `cost_usd`, and the client shows it with `RunCostBadge`. Specs: `server/specs/001-run-cost.md`, `client/specs/001-run-cost.md`. See "Testing a migration's upgrade path on pre-existing rows".
+
+### 2026-12-14 — PR-list cost = sum over the latest review
+`GET /repos/:id/pulls` `cost_usd` is now the SUM of the done runs of the PR's latest review, where a review is a `multi_agent_runs` row (migration 0011, `agent_runs.multi_run_id`). The code was written TDD by a subagent. Server: 222 tests green; client: 58 tests green. See "One review = one `multi_agent_runs` row" and "`POST /pulls/:id/review {all:true}` hangs in integration tests because of the seeded agents".
 
 ## Open Questions
 <!-- - [ ] YYYY-MM-DD — question (evidence: ...) -->

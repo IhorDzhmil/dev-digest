@@ -78,6 +78,13 @@
       "when": 1796929820309,
       "tag": "0010_sticky_galactus",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797314264990,
+      "tag": "0011_lonely_risque",
+      "breakpoints": true
     }
   ]
 }

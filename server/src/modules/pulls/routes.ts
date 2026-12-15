@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { PrMeta, PrDetail, GitHubClient, PrReviewComment } from '@devdigest/shared';
 import { PrCommentInput } from '@devdigest/shared';
 import * as t from '../../db/schema.js';
@@ -129,24 +129,36 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
       }
     }
 
-    // Cost of the latest COMPLETED run per PR (same newest-first IN-query
-    // pattern). null when the PR has no done run or that run has no recorded
-    // cost (legacy rows before cost tracking).
+    // Cost of the PR's LATEST review (newest multi_agent_runs row, even if still
+    // running) = SUM(cost_usd) of its done runs. null when that review has no
+    // done run / no recorded cost, or the PR has no review (legacy runs ignored).
     const latestCostByPr = new Map<string, number | null>();
     if (prIds.length > 0) {
-      const runRows = await container.db
-        .select({ prId: t.agentRuns.prId, costUsd: t.agentRuns.costUsd })
-        .from(t.agentRuns)
+      const latest = container.db
+        .selectDistinctOn([t.multiAgentRuns.prId], {
+          id: t.multiAgentRuns.id,
+          prId: t.multiAgentRuns.prId,
+        })
+        .from(t.multiAgentRuns)
         .where(
-          and(
-            eq(t.agentRuns.workspaceId, workspaceId),
-            inArray(t.agentRuns.prId, prIds),
-            eq(t.agentRuns.status, 'done'),
-          ),
+          and(eq(t.multiAgentRuns.workspaceId, workspaceId), inArray(t.multiAgentRuns.prId, prIds)),
         )
-        .orderBy(desc(t.agentRuns.ranAt));
-      for (const run of runRows) {
-        if (run.prId && !latestCostByPr.has(run.prId)) latestCostByPr.set(run.prId, run.costUsd);
+        .orderBy(t.multiAgentRuns.prId, desc(t.multiAgentRuns.ranAt))
+        .as('latest');
+      const costRows = await container.db
+        .select({
+          prId: latest.prId,
+          // sum(double precision) is double precision → a JS number (null if all NULL)
+          costUsd: sql<number | null>`sum(${t.agentRuns.costUsd})`,
+        })
+        .from(latest)
+        .leftJoin(
+          t.agentRuns,
+          and(eq(t.agentRuns.multiRunId, latest.id), eq(t.agentRuns.status, 'done')),
+        )
+        .groupBy(latest.prId);
+      for (const row of costRows) {
+        latestCostByPr.set(row.prId, row.costUsd === null ? null : Number(row.costUsd));
       }
     }
 

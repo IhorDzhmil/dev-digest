@@ -351,7 +351,7 @@ d('Run cost (AC-S2..S6, Testcontainers pg)', () => {
   /** Insert a run row directly, so ran_at / cost_usd can be controlled. */
   async function insertRun(
     prId: string,
-    o: { status: string; ranAt: string; costUsd: number | null },
+    o: { status: string; ranAt: string; costUsd: number | null; multiRunId?: string | null },
   ): Promise<string> {
     const [row] = await pg.handle.db
       .insert(t.agentRuns)
@@ -363,9 +363,24 @@ d('Run cost (AC-S2..S6, Testcontainers pg)', () => {
         status: o.status,
         ranAt: new Date(o.ranAt),
         costUsd: o.costUsd,
+        multiRunId: o.multiRunId ?? null,
       })
       .returning();
     return row!.id;
+  }
+
+  /** Insert a multi_agent_runs row (= one review) with a controlled ran_at. */
+  async function insertMultiRun(prId: string, ranAt: string): Promise<string> {
+    const [row] = await pg.handle.db
+      .insert(t.multiAgentRuns)
+      .values({ workspaceId, prId, ranAt: new Date(ranAt) })
+      .returning();
+    return row!.id;
+  }
+
+  async function listedCost(app: Awaited<ReturnType<typeof appWith>>, repoId: string, number: number) {
+    const pulls = (await app.inject({ method: 'GET', url: `/repos/${repoId}/pulls` })).json();
+    return pulls.find((p: { number: number }) => p.number === number).cost_usd as number | null;
   }
 
   it('AC-S2: successful run stores cost_usd = sum of mock LLM calls, with no extra calls', async () => {
@@ -435,37 +450,126 @@ d('Run cost (AC-S2..S6, Testcontainers pg)', () => {
     await app.close();
   });
 
-  it('AC-S6: GET /repos/:id/pulls returns cost of the latest done run (newer ran_at wins)', async () => {
+  it('AC-S6: review with two done runs → sum of their costs', async () => {
     const app = await appWith(new MockLLMProvider('openai'), true);
     const { repo, pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
-    await insertRun(pr.id, { status: 'done', ranAt: '2026-01-01T00:00:00Z', costUsd: 0.002 });
-    await insertRun(pr.id, { status: 'done', ranAt: '2026-02-01T00:00:00Z', costUsd: 0.005 });
-    // newer but not done → ignored
-    await insertRun(pr.id, { status: 'failed', ranAt: '2026-03-01T00:00:00Z', costUsd: null });
-
-    const pulls = (await app.inject({ method: 'GET', url: `/repos/${repo.id}/pulls` })).json();
-    const row = pulls.find((p: { number: number }) => p.number === pr.number);
-    expect(row.cost_usd).toBeCloseTo(0.005, 10);
+    const m = await insertMultiRun(pr.id, '2026-01-01T00:00:00Z');
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-01-01T00:00:01Z', costUsd: 0.002, multiRunId: m });
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-01-01T00:00:02Z', costUsd: 0.005, multiRunId: m });
+    expect(await listedCost(app, repo.id, pr.number)).toBeCloseTo(0.007, 10);
     await app.close();
   });
 
-  it('AC-S6: PR without runs → cost_usd null', async () => {
+  it('AC-S6: only the latest review counts (older 0.010 vs newer 0.002 + 0.003)', async () => {
     const app = await appWith(new MockLLMProvider('openai'), true);
     const { repo, pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
-    const pulls = (await app.inject({ method: 'GET', url: `/repos/${repo.id}/pulls` })).json();
-    const row = pulls.find((p: { number: number }) => p.number === pr.number);
-    expect(row.cost_usd).toBeNull();
+    const old = await insertMultiRun(pr.id, '2026-01-01T00:00:00Z');
+    const fresh = await insertMultiRun(pr.id, '2026-02-01T00:00:00Z');
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-01-01T00:00:01Z', costUsd: 0.01, multiRunId: old });
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-02-01T00:00:01Z', costUsd: 0.002, multiRunId: fresh });
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-02-01T00:00:02Z', costUsd: 0.003, multiRunId: fresh });
+    expect(await listedCost(app, repo.id, pr.number)).toBeCloseTo(0.005, 10);
     await app.close();
   });
 
-  it('AC-S6: latest done run with cost_usd NULL → cost_usd null', async () => {
+  it('AC-S6: failed / running runs of the review do not change the sum', async () => {
     const app = await appWith(new MockLLMProvider('openai'), true);
     const { repo, pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
-    await insertRun(pr.id, { status: 'done', ranAt: '2026-01-01T00:00:00Z', costUsd: 0.002 });
-    await insertRun(pr.id, { status: 'done', ranAt: '2026-02-01T00:00:00Z', costUsd: null });
-    const pulls = (await app.inject({ method: 'GET', url: `/repos/${repo.id}/pulls` })).json();
-    const row = pulls.find((p: { number: number }) => p.number === pr.number);
-    expect(row.cost_usd).toBeNull();
+    const m = await insertMultiRun(pr.id, '2026-01-01T00:00:00Z');
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-01-01T00:00:01Z', costUsd: 0.002, multiRunId: m });
+    await insertRun(pr.id, { status: 'failed', ranAt: '2026-01-01T00:00:02Z', costUsd: 0.5, multiRunId: m });
+    await insertRun(pr.id, { status: 'running', ranAt: '2026-01-01T00:00:03Z', costUsd: 0.5, multiRunId: m });
+    expect(await listedCost(app, repo.id, pr.number)).toBeCloseTo(0.002, 10);
+    await app.close();
+  });
+
+  it('AC-S6: newest review without done runs → null even if the previous one had cost', async () => {
+    const app = await appWith(new MockLLMProvider('openai'), true);
+    const { repo, pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
+    const old = await insertMultiRun(pr.id, '2026-01-01T00:00:00Z');
+    const fresh = await insertMultiRun(pr.id, '2026-02-01T00:00:00Z');
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-01-01T00:00:01Z', costUsd: 0.01, multiRunId: old });
+    await insertRun(pr.id, { status: 'running', ranAt: '2026-02-01T00:00:01Z', costUsd: null, multiRunId: fresh });
+    await insertRun(pr.id, { status: 'running', ranAt: '2026-02-01T00:00:02Z', costUsd: null, multiRunId: fresh });
+    expect(await listedCost(app, repo.id, pr.number)).toBeNull();
+    await app.close();
+  });
+
+  it('AC-S6: done run with NULL cost is ignored in the sum; all NULL → null', async () => {
+    const app = await appWith(new MockLLMProvider('openai'), true);
+    const a = await setupRepoAndPr(pg.handle.db, workspaceId);
+    const ma = await insertMultiRun(a.pr.id, '2026-01-01T00:00:00Z');
+    await insertRun(a.pr.id, { status: 'done', ranAt: '2026-01-01T00:00:01Z', costUsd: null, multiRunId: ma });
+    await insertRun(a.pr.id, { status: 'done', ranAt: '2026-01-01T00:00:02Z', costUsd: 0.004, multiRunId: ma });
+    expect(await listedCost(app, a.repo.id, a.pr.number)).toBeCloseTo(0.004, 10);
+
+    const b = await setupRepoAndPr(pg.handle.db, workspaceId);
+    const mb = await insertMultiRun(b.pr.id, '2026-01-01T00:00:00Z');
+    await insertRun(b.pr.id, { status: 'done', ranAt: '2026-01-01T00:00:01Z', costUsd: null, multiRunId: mb });
+    await insertRun(b.pr.id, { status: 'done', ranAt: '2026-01-01T00:00:02Z', costUsd: null, multiRunId: mb });
+    expect(await listedCost(app, b.repo.id, b.pr.number)).toBeNull();
+    await app.close();
+  });
+
+  it('AC-S6: legacy runs without multi_run_id → null; PR without runs → null', async () => {
+    const app = await appWith(new MockLLMProvider('openai'), true);
+    const a = await setupRepoAndPr(pg.handle.db, workspaceId);
+    await insertRun(a.pr.id, { status: 'done', ranAt: '2026-01-01T00:00:00Z', costUsd: 0.002 });
+    expect(await listedCost(app, a.repo.id, a.pr.number)).toBeNull();
+    const b = await setupRepoAndPr(pg.handle.db, workspaceId);
+    expect(await listedCost(app, b.repo.id, b.pr.number)).toBeNull();
+    await app.close();
+  });
+
+  it('AC-S8: POST /review {all:true} creates one multi_agent_runs row linked from every run', async () => {
+    const app = await appWith(new MockLLMProvider('openai', { structured: REVIEW_FIXTURE }), true);
+    const { repo, pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
+    const a = await createAgent(app, 'MultiA');
+    const b = await createAgent(app, 'MultiB');
+    // seeded agents use providers without a mock (they would hang) → run only ours
+    const all = (await app.inject({ method: 'GET', url: '/agents' })).json() as { id: string }[];
+    for (const ag of all.filter((x) => x.id !== a.id && x.id !== b.id)) {
+      await app.inject({ method: 'PUT', url: `/agents/${ag.id}`, payload: { enabled: false } });
+    }
+    const body = (
+      await app.inject({ method: 'POST', url: `/pulls/${pr.id}/review`, payload: { all: true } })
+    ).json();
+    expect(body.runs).toHaveLength(2);
+    const runs = await waitForPrRuns(pg.handle.db, pr.id, { expected: 2 });
+
+    const multi = await pg.handle.db
+      .select()
+      .from(t.multiAgentRuns)
+      .where(eq(t.multiAgentRuns.prId, pr.id));
+    expect(multi).toHaveLength(1);
+    expect(runs).toHaveLength(body.runs.length);
+    for (const r of runs) expect(r.multiRunId).toBe(multi[0]!.id);
+
+    expect(runs.every((r) => r.status === 'done')).toBe(true);
+    const expected = runs.reduce((acc, r) => acc + (r.costUsd ?? 0), 0);
+    expect(expected).toBeGreaterThan(0);
+    expect(await listedCost(app, repo.id, pr.number)).toBeCloseTo(expected, 10);
+    await app.close();
+  });
+
+  it('AC-S9: deleting the last run of a review removes its multi_agent_runs row; cost falls back', async () => {
+    const app = await appWith(new MockLLMProvider('openai'), true);
+    const { repo, pr } = await setupRepoAndPr(pg.handle.db, workspaceId);
+    const old = await insertMultiRun(pr.id, '2026-01-01T00:00:00Z');
+    const fresh = await insertMultiRun(pr.id, '2026-02-01T00:00:00Z');
+    await insertRun(pr.id, { status: 'done', ranAt: '2026-01-01T00:00:01Z', costUsd: 0.01, multiRunId: old });
+    const r1 = await insertRun(pr.id, { status: 'done', ranAt: '2026-02-01T00:00:01Z', costUsd: 0.002, multiRunId: fresh });
+    const r2 = await insertRun(pr.id, { status: 'done', ranAt: '2026-02-01T00:00:02Z', costUsd: 0.003, multiRunId: fresh });
+
+    await app.inject({ method: 'DELETE', url: `/runs/${r1}` });
+    expect(await listedCost(app, repo.id, pr.number)).toBeCloseTo(0.003, 10);
+    const stillThere = await pg.handle.db.select().from(t.multiAgentRuns).where(eq(t.multiAgentRuns.id, fresh));
+    expect(stillThere).toHaveLength(1);
+
+    await app.inject({ method: 'DELETE', url: `/runs/${r2}` });
+    const gone = await pg.handle.db.select().from(t.multiAgentRuns).where(eq(t.multiAgentRuns.id, fresh));
+    expect(gone).toHaveLength(0);
+    expect(await listedCost(app, repo.id, pr.number)).toBeCloseTo(0.01, 10);
     await app.close();
   });
 });
