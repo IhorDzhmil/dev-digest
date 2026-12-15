@@ -7,17 +7,22 @@ import { useTranslations } from "next-intl";
 import { Icon, Avatar, Badge, CircularScore } from "@devdigest/ui";
 import type { PrMeta } from "@/lib/types";
 import { RunCostBadge } from "@/components/run-cost-badge";
+import { SeverityCounters } from "@/components/severity-counters";
 import { SIZE_COLOR, STATUS_META } from "../../constants";
 import { relativeTime, sizeOf } from "../../helpers";
 import { s } from "../../styles";
+import { PrLatestBatchFindings } from "./PrLatestBatchFindings";
 
 export function PRRow({ pr, repoId }: { pr: PrMeta; repoId: string }) {
   const t = useTranslations("prReview");
   const router = useRouter();
   const [h, setH] = React.useState(false);
+  const [open, setOpen] = React.useState(false);
   const st = STATUS_META[pr.status] ?? STATUS_META.needs_review!;
   const { size, lines } = sizeOf(pr);
   const reviewed = pr.score != null; // null score ⇒ PR has never been reviewed
+  const fc = pr.findings_counts;
+  const hasFindings = fc != null && fc.CRITICAL + fc.WARNING + fc.SUGGESTION > 0;
   return (
     <div
       onMouseEnter={() => setH(true)}
@@ -53,6 +58,14 @@ export function PRRow({ pr, repoId }: { pr: PrMeta; repoId: string }) {
         ) : (
           <span style={s.muted}>—</span>
         )}
+      </div>
+      <div onClick={hasFindings ? (e) => e.stopPropagation() : undefined}>
+        {fc == null ? (
+          <span style={s.muted}>—</span>
+        ) : hasFindings ? (
+          <SeverityCounters counts={fc} variant="compact" onClick={() => setOpen(true)} />
+        ) : null}
+        <PrLatestBatchFindings pr={pr} open={open} onClose={() => setOpen(false)} />
       </div>
       <div>
         <Badge dot color={st.c} bg="transparent">

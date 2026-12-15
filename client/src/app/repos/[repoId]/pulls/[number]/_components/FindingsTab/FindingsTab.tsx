@@ -5,7 +5,9 @@ import { Icon, Badge, Button, SectionLabel, EmptyState } from "@devdigest/ui";
 import { RunStatus } from "../RunStatus";
 import { RunHistory } from "../RunHistory/RunHistory";
 import { ReviewRunAccordion } from "../ReviewRunAccordion";
-import { countBySeverity, type SeverityCounts } from "../FindingsPanel/helpers";
+import type { SeverityCounts } from "@/components/severity-counters";
+import { countBySeverity } from "../FindingsPanel/helpers";
+import { FindingsModal } from "@/components/findings-modal";
 import { s } from "./styles";
 import type { FindingRecord, ReviewRecord, RunSummary, PrCommit } from "@devdigest/shared";
 import type { UseMutationResult } from "@tanstack/react-query";
@@ -80,6 +82,15 @@ export function FindingsTab({
     return map;
   }, [runs]);
 
+  // Read-only findings modal opened from a timeline row's counters (no request:
+  // the findings come from the already-loaded reviews).
+  const [modalRunId, setModalRunId] = React.useState<string | null>(null);
+  const modalItems = React.useMemo(() => {
+    if (!modalRunId) return undefined;
+    const review = runs.find((r) => r.run_id === modalRunId);
+    return (review?.findings ?? []).map((finding) => ({ finding, agentName: review?.agent_name ?? null }));
+  }, [modalRunId, runs]);
+
   return (
     <section>
       {liveRunIds.length > 0 && (
@@ -144,6 +155,7 @@ export function FindingsTab({
             onOpenTrace={handleOpenTrace}
             onGoToReview={handleGoToReview}
             onDelete={handleDelete}
+            onOpenFindings={setModalRunId}
           />
         </div>
       )}
@@ -177,6 +189,7 @@ export function FindingsTab({
           />
         ))
       )}
+      {modalRunId && <FindingsModal items={modalItems} onClose={() => setModalRunId(null)} />}
     </section>
   );
 }

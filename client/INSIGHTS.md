@@ -22,11 +22,17 @@ _None yet._
 
 ## Codebase Patterns
 <!-- Conventions and architecture constraints you only find by breaking them. -->
-_None yet._
+### 2026-12-15 — `@devdigest/ui` `Modal` has no Esc and no portal: clicks inside it bubble to the parent
+**Evidence:** `client/src/vendor/ui/kit/Modal.tsx:4` (`Modal`): a plain `position: fixed` div, with no `createPortal` and no key handler. Esc was added in `client/src/components/findings-modal/FindingsModal.tsx:32`. The cell guard is in `client/src/app/repos/[repoId]/pulls/_components/PRRow/PRRow.tsx:62` (`stopPropagation`), and the row navigates at `:30` (`router.push`).
+**Lesson:** a `Modal` rendered inside a clickable element (e.g. a PR list row) passes every click on its backdrop, close button and body up to that element's `onClick`, so the row navigates away. Esc does nothing unless you add a handler.
+**Do:** wrap the modal and its trigger in an element that calls `e.stopPropagation()`. Add a `document` `keydown` listener for `Escape` in the wrapping component, as `FindingsModal` does. Don't edit the vendored `Modal`.
 
 ## Tool & Library Notes
 <!-- Dependency quirks; always include the version. -->
-_None yet._
+### 2026-12-15 — React 19: `borderColor` / `borderWidth` are shorthands too, so don't mix them with `borderLeft*`
+**Evidence:** `client/src/app/repos/[repoId]/pulls/[number]/_components/FindingCard/styles.ts:10` (`s.card`). React warned at runtime: "Updating a style property during rerender (borderColor) when a conflicting property is set (borderLeftColor)". It fired when `focused` toggled, even though the old comment said the style was "all-longhand".
+**Lesson:** it is not just `border` versus `borderLeft`. `borderColor` and `borderWidth` are four-side shorthands, and so are `padding`, `margin` and `borderRadius`. Changing one of them while a per-side property is also set triggers the warning and can mis-style the element.
+**Do:** in `styles.ts` objects that need one side to differ, write all four sides explicitly (`borderTopColor`, `borderRightColor`, …) and never use the shorthand.
 
 ## Recurring Errors & Fixes
 <!-- Error message → root cause → exact fix. -->

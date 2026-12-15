@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import messages from "../../../../../../../../messages/en/prReview.json";
+import messages from "../../../messages/en/prReview.json";
 import { SeverityCounters as Bare } from "./SeverityCounters";
 
 // Wrapper fix: component uses useTranslations (spec i18n tooltip), so it needs the provider.
@@ -80,5 +80,22 @@ describe("SeverityCounters", () => {
     expect(screen.queryByText("Critical")).not.toBeInTheDocument();
     expect(screen.queryByText("Warning")).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("AC-S12 compact with onClick renders one button with the open-findings tooltip; click calls it", () => {
+    const onClick = vi.fn();
+    render(<SeverityCounters counts={COUNTS} variant="compact" onClick={onClick} />);
+    const btn = screen.getByRole("button");
+    expect(btn).toHaveAttribute("title", "Show findings");
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(btn);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("AC-S12 compact with onClick but all zeros renders nothing (not clickable)", () => {
+    const { container } = render(
+      <SeverityCounters counts={{ CRITICAL: 0, WARNING: 0, SUGGESTION: 0 }} variant="compact" onClick={() => {}} />,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 });

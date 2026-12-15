@@ -239,6 +239,7 @@ export class ReviewRunExecutor {
       // Deterministic blocker count (severity ≥ the agent's gate) — the signal
       // the timeline colors on, NOT the model's self-reported verdict.
       const blockers = countBlockers(keptFindings, agent.ciFailOn);
+      const sevCount = (sev: string) => keptFindings.filter((f) => f.severity === sev).length;
 
       // ---- Observability: agent_runs + ONE run_traces document --------------
       await this.repo.completeAgentRun(runId, {
@@ -252,6 +253,9 @@ export class ReviewRunExecutor {
         blockers,
         error: null,
         costUsd,
+        criticalCount: sevCount('CRITICAL'),
+        warningCount: sevCount('WARNING'),
+        suggestionCount: sevCount('SUGGESTION'),
       });
 
       const trace: RunTrace = {

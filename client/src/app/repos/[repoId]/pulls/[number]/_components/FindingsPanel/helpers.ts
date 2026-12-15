@@ -1,4 +1,5 @@
 import type { FindingRecord } from "@devdigest/shared";
+import type { SeverityCounts, SeverityLevel } from "@/components/severity-counters";
 import { LOW_CONFIDENCE_THRESHOLD, SEVERITY_ORDER } from "./constants";
 
 /** Optionally drop low-confidence findings, filter by exact severity, and sort by severity. */
@@ -14,9 +15,6 @@ export function visibleFindings(
     (a, b) => (SEVERITY_ORDER[a.severity] ?? 9) - (SEVERITY_ORDER[b.severity] ?? 9),
   );
 }
-
-export type SeverityLevel = "CRITICAL" | "WARNING" | "SUGGESTION";
-export type SeverityCounts = Record<SeverityLevel, number>;
 
 /** Count findings per severity level; always returns all three keys. */
 export function countBySeverity(findings: FindingRecord[]): SeverityCounts {

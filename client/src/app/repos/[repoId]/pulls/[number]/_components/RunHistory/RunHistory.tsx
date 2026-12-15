@@ -4,8 +4,8 @@ import React from "react";
 import { useTranslations } from "next-intl";
 import { Badge, Icon, CircularScore, type IconName } from "@devdigest/ui";
 import type { RunSummary, PrCommit } from "@devdigest/shared";
-import { SeverityCounters } from "../SeverityCounters";
-import { countTotal, type SeverityCounts } from "../FindingsPanel/helpers";
+import { SeverityCounters, type SeverityCounts } from "@/components/severity-counters";
+import { countTotal } from "../FindingsPanel/helpers";
 import { RunCostBadge } from "@/components/run-cost-badge";
 
 /**
@@ -94,6 +94,7 @@ export function RunHistory({
   onGoToReview,
   onDelete,
   severityCounts,
+  onOpenFindings,
 }: {
   runs: RunSummary[];
   commits?: PrCommit[];
@@ -104,6 +105,8 @@ export function RunHistory({
   onDelete?: (runId: string) => void;
   /** run_id → per-severity counts derived from the already-loaded reviews. */
   severityCounts?: Record<string, SeverityCounts>;
+  /** Open the read-only findings modal for a run (clicking its counters). */
+  onOpenFindings?: (runId: string) => void;
 }) {
   const t = useTranslations("prReview");
   if (runs.length === 0 && commits.length === 0) return null;
@@ -200,7 +203,11 @@ export function RunHistory({
                     const counts = severityCounts?.[r.run_id];
                     if (counts) {
                       return countTotal(counts) > 0 ? (
-                        <SeverityCounters counts={counts} variant="compact" />
+                        <SeverityCounters
+                          counts={counts}
+                          variant="compact"
+                          onClick={onOpenFindings ? () => onOpenFindings(r.run_id) : undefined}
+                        />
                       ) : null;
                     }
                     return <span>{t("runStatus.findings", { count: r.findings_count ?? 0 })}</span>;

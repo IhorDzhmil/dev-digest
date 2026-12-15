@@ -171,6 +171,10 @@ export class ReviewRepository {
       error?: string | null;
       /** Total LLM cost in USD; null when unknown (failed/cancelled runs). */
       costUsd?: number | null;
+      /** Kept findings per severity; null on failed/cancelled runs. */
+      criticalCount?: number | null;
+      warningCount?: number | null;
+      suggestionCount?: number | null;
     },
   ): Promise<void> {
     return runRepo.completeAgentRun(this.db, runId, values);

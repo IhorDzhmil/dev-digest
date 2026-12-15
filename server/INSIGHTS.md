@@ -38,7 +38,10 @@ promote it to CLAUDE.md (Gotchas). Written by the `engineering-insights` skill
 
 ## Tool & Library Notes
 <!-- Dependency quirks; always include the version. -->
-_None yet._
+### 2026-12-15 — Raw `sum(integer)` / `array_agg` over a LEFT JOIN in Drizzle 0.45 + postgres-js 3.4: bigint strings and `[null]`
+**Evidence:** `server/src/modules/pulls/routes.ts:159` (`critical: sql\`sum(...)\``), `:162` (`array_agg(...) filter (where ... is not null)`), `:176` (`Number(row.critical ?? 0)`)
+**Lesson:** Postgres `sum(integer)` returns `bigint`, and postgres-js gives it back as a **string**. The `sql<number>` generic does not convert it. `sum(double precision)` comes back as a number, which is why `cost_usd` "just works". When a LEFT JOIN matches no rows, `array_agg(col)` returns `[null]`, not `NULL`.
+**Do:** wrap integer sums and counts from raw `sql` in `Number(...)`, typed as `sql<string | number | null>`. Write `array_agg(x) filter (where x is not null)` and treat an empty result as `null`.
 
 ## Recurring Errors & Fixes
 <!-- Error message → root cause → exact fix. -->

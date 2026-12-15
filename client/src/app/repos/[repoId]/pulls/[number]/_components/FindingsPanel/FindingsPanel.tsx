@@ -9,8 +9,8 @@ import type { FindingRecord } from "@devdigest/shared";
 import { FindingCard } from "../FindingCard";
 import { useFindingAction } from "../../../../../../../lib/hooks/reviews";
 import { KEY_TO_ACTION } from "./constants";
-import { visibleFindings, countBySeverity, type SeverityLevel } from "./helpers";
-import { SeverityCounters } from "../SeverityCounters";
+import { visibleFindings, countBySeverity } from "./helpers";
+import { SeverityCounters, type SeverityLevel } from "@/components/severity-counters";
 import { s } from "./styles";
 
 export function FindingsPanel({

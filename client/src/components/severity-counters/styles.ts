@@ -9,6 +9,15 @@ export const s = {
     fontSize: 12,
     fontWeight: 600,
   } satisfies CSSProperties,
+  blockButton: {
+    display: "inline-flex",
+    alignItems: "center",
+    padding: 0,
+    border: "none",
+    background: "transparent",
+    font: "inherit",
+    cursor: "pointer",
+  } satisfies CSSProperties,
   button: {
     display: "inline-flex",
     alignItems: "center",

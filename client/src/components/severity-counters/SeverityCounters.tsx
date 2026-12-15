@@ -13,17 +13,20 @@ export function SeverityCounters({
   variant,
   active = null,
   onSelect,
+  onClick,
 }: {
   counts: Record<Level, number>;
   variant: "compact" | "interactive";
   active?: Level | null;
   onSelect?: (s: Level) => void;
+  /** Compact variant only: renders the whole block as one button (e.g. opens a modal). */
+  onClick?: () => void;
 }) {
   const t = useTranslations("prReview");
   const shown = LEVELS.filter((l) => counts[l] > 0);
   if (shown.length === 0) return null;
 
-  return (
+  const group = (
     <span style={s.group}>
       {shown.map((l) => {
         const sev = SEV[l];
@@ -60,4 +63,13 @@ export function SeverityCounters({
       })}
     </span>
   );
+
+  if (variant === "compact" && onClick) {
+    return (
+      <button type="button" title={t("findingsModal.openLabel")} onClick={onClick} style={s.blockButton}>
+        {group}
+      </button>
+    );
+  }
+  return group;
 }

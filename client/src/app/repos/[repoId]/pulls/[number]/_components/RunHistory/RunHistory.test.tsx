@@ -4,13 +4,13 @@
  * a settled run is colored/labelled by its denormalized blocker/finding counts,
  * and shows the review score ring.
  */
-import { describe, it, expect, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import type { RunSummary } from "@devdigest/shared";
 import messages from "../../../../../../../../messages/en/prReview.json";
 import { RunHistory } from "./RunHistory";
-import type { SeverityCounts } from "../FindingsPanel/helpers";
+import type { SeverityCounts } from "@/components/severity-counters";
 
 afterEach(cleanup);
 
@@ -36,10 +36,14 @@ function run(o: Partial<RunSummary>): RunSummary {
   };
 }
 
-function renderRuns(runs: RunSummary[], severityCounts?: Record<string, SeverityCounts>) {
+function renderRuns(
+  runs: RunSummary[],
+  severityCounts?: Record<string, SeverityCounts>,
+  onOpenFindings?: (runId: string) => void,
+) {
   return render(
     <NextIntlClientProvider locale="en" messages={{ prReview: messages }}>
-      <RunHistory runs={runs} onOpenTrace={() => {}} severityCounts={severityCounts} />
+      <RunHistory runs={runs} onOpenTrace={() => {}} severityCounts={severityCounts} onOpenFindings={onOpenFindings} />
     </NextIntlClientProvider>,
   );
 }
@@ -150,5 +154,35 @@ describe("severity counters on the timeline", () => {
     );
     expect(screen.getByText("4")).toBeInTheDocument();
     expect(screen.queryByText("0")).not.toBeInTheDocument();
+  });
+});
+
+describe("AC-S13 — open the findings modal from the timeline", () => {
+  it("AC-S13: clicking the counters of a done run calls onOpenFindings(runId)", () => {
+    const onOpen = vi.fn();
+    renderRuns(
+      [run({ run_id: "r1", status: "done", findings_count: 3, blockers: 0, score: 50 })],
+      { r1: { CRITICAL: 1, WARNING: 2, SUGGESTION: 0 } },
+      onOpen,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /show findings|1.*2/i }));
+    expect(onOpen).toHaveBeenCalledWith("r1");
+  });
+
+  it("AC-S13: without onOpenFindings the counters are not a button", () => {
+    renderRuns(
+      [run({ run_id: "r1", status: "done", findings_count: 3, blockers: 0, score: 50 })],
+      { r1: { CRITICAL: 1, WARNING: 2, SUGGESTION: 0 } },
+    );
+    expect(screen.queryByTitle("Show findings")).not.toBeInTheDocument();
+  });
+
+  it("AC-S13: a done run with 0 findings has no clickable counters", () => {
+    renderRuns(
+      [run({ run_id: "r1", status: "done", findings_count: 0, blockers: 0, score: 90 })],
+      { r1: { CRITICAL: 0, WARNING: 0, SUGGESTION: 0 } },
+      vi.fn(),
+    );
+    expect(screen.queryByTitle("Show findings")).not.toBeInTheDocument();
   });
 });

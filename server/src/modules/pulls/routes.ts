@@ -132,7 +132,12 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
     // Cost of the PR's LATEST review (newest multi_agent_runs row, even if still
     // running) = SUM(cost_usd) of its done runs. null when that review has no
     // done run / no recorded cost, or the PR has no review (legacy runs ignored).
+    // Same query also yields per-severity sums + the done run ids (findings counter).
     const latestCostByPr = new Map<string, number | null>();
+    const latestFindingsByPr = new Map<
+      string,
+      { counts: { CRITICAL: number; WARNING: number; SUGGESTION: number } | null; runIds: string[] | null }
+    >();
     if (prIds.length > 0) {
       const latest = container.db
         .selectDistinctOn([t.multiAgentRuns.prId], {
@@ -150,6 +155,11 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
           prId: latest.prId,
           // sum(double precision) is double precision → a JS number (null if all NULL)
           costUsd: sql<number | null>`sum(${t.agentRuns.costUsd})`,
+          // sum(integer) is bigint (string from the driver) → Number() below
+          critical: sql<string | number | null>`sum(${t.agentRuns.criticalCount})`,
+          warning: sql<string | number | null>`sum(${t.agentRuns.warningCount})`,
+          suggestion: sql<string | number | null>`sum(${t.agentRuns.suggestionCount})`,
+          runIds: sql<string[] | null>`array_agg(${t.agentRuns.id}) filter (where ${t.agentRuns.id} is not null)`,
         })
         .from(latest)
         .leftJoin(
@@ -159,6 +169,17 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
         .groupBy(latest.prId);
       for (const row of costRows) {
         latestCostByPr.set(row.prId, row.costUsd === null ? null : Number(row.costUsd));
+        const hasCounts = row.critical !== null || row.warning !== null || row.suggestion !== null;
+        latestFindingsByPr.set(row.prId, {
+          counts: hasCounts
+            ? {
+                CRITICAL: Number(row.critical ?? 0),
+                WARNING: Number(row.warning ?? 0),
+                SUGGESTION: Number(row.suggestion ?? 0),
+              }
+            : null,
+          runIds: row.runIds && row.runIds.length > 0 ? row.runIds : null,
+        });
       }
     }
 
@@ -187,6 +208,8 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
         updated_at: r.updatedAt?.toISOString() ?? null,
         score: review ? review.score : null,
         cost_usd: latestCostByPr.get(r.id) ?? null,
+        findings_counts: latestFindingsByPr.get(r.id)?.counts ?? null,
+        latest_run_ids: latestFindingsByPr.get(r.id)?.runIds ?? null,
       };
     });
   });

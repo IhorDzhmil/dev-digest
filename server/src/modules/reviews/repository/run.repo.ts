@@ -188,6 +188,10 @@ export async function completeAgentRun(
     error?: string | null;
     /** Total LLM cost in USD; null when unknown (failed/cancelled runs). */
     costUsd?: number | null;
+    /** Kept findings per severity; null on failed/cancelled runs. */
+    criticalCount?: number | null;
+    warningCount?: number | null;
+    suggestionCount?: number | null;
   },
 ): Promise<void> {
   await db
@@ -203,6 +207,9 @@ export async function completeAgentRun(
       blockers: values.blockers ?? null,
       error: values.error ?? null,
       costUsd: values.costUsd ?? null,
+      criticalCount: values.criticalCount ?? null,
+      warningCount: values.warningCount ?? null,
+      suggestionCount: values.suggestionCount ?? null,
     })
     .where(eq(t.agentRuns.id, runId));
 }

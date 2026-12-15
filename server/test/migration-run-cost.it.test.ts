@@ -117,3 +117,65 @@ d('AC-S1 migration: upgrade path + idempotency', () => {
     expect(rows[0]!.count).toBe(1);
   });
 });
+
+d('AC-SRV1 migration: agent_runs severity counts', () => {
+  let pg: PgFixture;
+
+  beforeAll(async () => {
+    pg = await startPg();
+  });
+  afterAll(async () => {
+    await pg?.stop();
+  });
+
+  it('AC-SRV1: critical/warning/suggestion_count are integer, nullable, no default', async () => {
+    const rows = await pg.handle.sql<
+      { column_name: string; data_type: string; is_nullable: string; column_default: string | null }[]
+    >`
+      SELECT column_name, data_type, is_nullable, column_default
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'agent_runs'
+        AND column_name IN ('critical_count', 'warning_count', 'suggestion_count')`;
+    expect(rows).toHaveLength(3);
+    for (const r of rows) {
+      expect(r.data_type).toBe('integer');
+      expect(r.is_nullable).toBe('YES');
+      expect(r.column_default).toBeNull();
+    }
+  });
+});
+
+d('AC-SRV1 migration: legacy rows survive with NULL counts', () => {
+  let container: StartedPostgreSqlContainer;
+  let url: string;
+  let handle: DbHandle;
+
+  beforeAll(async () => {
+    container = await new PostgreSqlContainer('pgvector/pgvector:pg16')
+      .withDatabase('devdigest')
+      .withUsername('devdigest')
+      .withPassword('devdigest')
+      .start();
+    url = container.getConnectionUri();
+    await migrateUpTo(url, '0011_lonely_risque');
+    handle = createDb(url, { max: 2 });
+  });
+  afterAll(async () => {
+    await handle?.close();
+    await container?.stop();
+  });
+
+  it('AC-SRV1: upgrade keeps an existing run with all three counts NULL', async () => {
+    const [ws] = await handle.sql<{ id: string }[]>`
+      INSERT INTO workspaces (name) VALUES ('legacy2') RETURNING id`;
+    const [run] = await handle.sql<{ id: string }[]>`
+      INSERT INTO agent_runs (workspace_id, provider, model, status, findings_count)
+      VALUES (${ws!.id}, 'openai', 'gpt-4.1', 'done', 4) RETURNING id`;
+    await runMigrations(url);
+    const [row] = await handle.db.select().from(t.agentRuns).where(eq(t.agentRuns.id, run!.id));
+    expect(row!.findingsCount).toBe(4);
+    expect(row!.criticalCount).toBeNull();
+    expect(row!.warningCount).toBeNull();
+    expect(row!.suggestionCount).toBeNull();
+  });
+});
