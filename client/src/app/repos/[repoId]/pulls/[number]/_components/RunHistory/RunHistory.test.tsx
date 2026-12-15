@@ -10,6 +10,7 @@ import { NextIntlClientProvider } from "next-intl";
 import type { RunSummary } from "@devdigest/shared";
 import messages from "../../../../../../../../messages/en/prReview.json";
 import { RunHistory } from "./RunHistory";
+import type { SeverityCounts } from "../FindingsPanel/helpers";
 
 afterEach(cleanup);
 
@@ -35,10 +36,10 @@ function run(o: Partial<RunSummary>): RunSummary {
   };
 }
 
-function renderRuns(runs: RunSummary[]) {
+function renderRuns(runs: RunSummary[], severityCounts?: Record<string, SeverityCounts>) {
   return render(
     <NextIntlClientProvider locale="en" messages={{ prReview: messages }}>
-      <RunHistory runs={runs} onOpenTrace={() => {}} />
+      <RunHistory runs={runs} onOpenTrace={() => {}} severityCounts={severityCounts} />
     </NextIntlClientProvider>,
   );
 }
@@ -100,5 +101,54 @@ describe("AC-C4 — timeline cost line", () => {
   it("AC-C4: a cancelled run shows no cost badge", () => {
     renderRuns([run({ status: "cancelled", cost_usd: 0.0013, tokens_in: 9000, tokens_out: 119 })]);
     expect(screen.queryByText(/tok ·/)).not.toBeInTheDocument();
+  });
+});
+
+describe("severity counters on the timeline", () => {
+  it("AC-S7 a done run with counts shows compact counters (no labels) and keeps blockers", () => {
+    renderRuns(
+      [run({ run_id: "r1", status: "done", findings_count: 10, blockers: 2, score: 50 })],
+      { r1: { CRITICAL: 3, WARNING: 5, SUGGESTION: 2 } },
+    );
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.getByText("5")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.queryByText("Critical")).not.toBeInTheDocument();
+    expect(screen.queryByText(/finding\(s\)/)).not.toBeInTheDocument();
+    expect(screen.getByText(/2 blockers/)).toBeInTheDocument();
+  });
+
+  it("AC-S7 a done run without a matching review shows no counters and today's text", () => {
+    renderRuns(
+      [run({ run_id: "r2", status: "done", findings_count: 4, blockers: 0, score: 70 })],
+      { other: { CRITICAL: 1, WARNING: 1, SUGGESTION: 1 } },
+    );
+    expect(screen.getByText(/4 finding\(s\)/)).toBeInTheDocument();
+  });
+
+  it("AC-S7 running / failed runs show no counters", () => {
+    renderRuns(
+      [run({ run_id: "r3", status: "running" }), run({ run_id: "r4", status: "failed", error: "x" })],
+      { r3: { CRITICAL: 1, WARNING: 0, SUGGESTION: 0 }, r4: { CRITICAL: 1, WARNING: 0, SUGGESTION: 0 } },
+    );
+    expect(screen.queryByText("1")).not.toBeInTheDocument();
+  });
+
+  it("AC-S6 a done run with 0 findings shows no counters and no '0 finding(s)' text", () => {
+    renderRuns(
+      [run({ run_id: "r5", status: "done", findings_count: 0, blockers: 0, score: 95 })],
+      { r5: { CRITICAL: 0, WARNING: 0, SUGGESTION: 0 } },
+    );
+    expect(screen.queryByText(/finding\(s\)/)).not.toBeInTheDocument();
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
+  });
+
+  it("AC-S6 zero levels of a run are not rendered", () => {
+    renderRuns(
+      [run({ run_id: "r6", status: "done", findings_count: 4, blockers: 0, score: 70 })],
+      { r6: { CRITICAL: 0, WARNING: 4, SUGGESTION: 0 } },
+    );
+    expect(screen.getByText("4")).toBeInTheDocument();
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
   });
 });

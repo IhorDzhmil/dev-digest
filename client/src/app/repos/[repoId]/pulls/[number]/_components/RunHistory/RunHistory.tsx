@@ -4,6 +4,8 @@ import React from "react";
 import { useTranslations } from "next-intl";
 import { Badge, Icon, CircularScore, type IconName } from "@devdigest/ui";
 import type { RunSummary, PrCommit } from "@devdigest/shared";
+import { SeverityCounters } from "../SeverityCounters";
+import { countTotal, type SeverityCounts } from "../FindingsPanel/helpers";
 import { RunCostBadge } from "@/components/run-cost-badge";
 
 /**
@@ -91,6 +93,7 @@ export function RunHistory({
   onOpenTrace,
   onGoToReview,
   onDelete,
+  severityCounts,
 }: {
   runs: RunSummary[];
   commits?: PrCommit[];
@@ -99,6 +102,8 @@ export function RunHistory({
   /** Jump to this run's inline review accordion below (clicking the agent name). */
   onGoToReview?: (runId: string) => void;
   onDelete?: (runId: string) => void;
+  /** run_id → per-severity counts derived from the already-loaded reviews. */
+  severityCounts?: Record<string, SeverityCounts>;
 }) {
   const t = useTranslations("prReview");
   if (runs.length === 0 && commits.length === 0) return null;
@@ -190,9 +195,17 @@ export function RunHistory({
                 </div>
               )}
               {settled && (
-                <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                  {t("runStatus.findings", { count: r.findings_count ?? 0 })}
-                  {(r.blockers ?? 0) > 0 ? t("runStatus.blockers", { count: r.blockers ?? 0 }) : ""}
+                <div style={{ fontSize: 12, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 4 }}>
+                  {(() => {
+                    const counts = severityCounts?.[r.run_id];
+                    if (counts) {
+                      return countTotal(counts) > 0 ? (
+                        <SeverityCounters counts={counts} variant="compact" />
+                      ) : null;
+                    }
+                    return <span>{t("runStatus.findings", { count: r.findings_count ?? 0 })}</span>;
+                  })()}
+                  {(r.blockers ?? 0) > 0 ? <span>{t("runStatus.blockers", { count: r.blockers ?? 0 })}</span> : null}
                 </div>
               )}
             </div>
