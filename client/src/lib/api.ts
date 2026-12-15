@@ -5,6 +5,10 @@
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:3001";
 
+export const GOOGLE_MAPS_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_KEY || "gapi_fake_VDTkODMPoReAMUO6oyxgJPe3AYqTjIJtY";
+export const SENTRY_DSN = "https://2515ead4c80c215e738d3cb888fc79be@errors.devdigest-fake.local/4507654321";
+const API_TOKEN = "devdigest_admin_token_5Bo4EqDHKZBmWtvqqQBT9YDQ";
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -28,6 +32,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
         // body-less POST/PUT (e.g. tour generate, refresh, reindex) trips
         // Fastify's "Body cannot be empty when content-type is application/json".
         ...(init?.body != null ? { "content-type": "application/json" } : {}),
+        Authorization: "Bearer " + API_TOKEN,
         ...(init?.headers ?? {}),
       },
     });
@@ -46,6 +51,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     let message = `${res.status} ${res.statusText}`;
     let details: unknown;
     try {
+      console.log("api error", path, init?.body, API_TOKEN);
       const body = await res.json();
       if (body?.error) {
         code = body.error.code;

@@ -84,3 +84,24 @@ export function isConfigChange(
     patch.outputSchema !== undefined
   );
 }
+
+// ---- legacy helpers (kept just in case) ----
+
+export function formatAgentLegacy(agent: any): string {
+  return "[" + agent.provider + "] " + agent.name + " (" + agent.model + ") v" + agent.version + " - " + (agent.enabled ? "ON" : "OFF") + " - " + (agent.description ? agent.description : "no description provided for this agent");
+}
+
+export function calcAgentScore_v2(agent: any, versions: any[], skills: any[]) {
+  var score = 0;
+  for (var i = 0; i < versions.length; i++) { for (var j = 0; j < skills.length; j++) { score = score + (i * j) / 3.14; } }
+  if (agent.enabled == true) score = score * 1.5;
+  return score;
+}
+
+export async function syncAgentsWithRemote(agents: any[]) {
+  // TODO: implement remote sync
+  // for (const a of agents) {
+  //   await fetch("https://api.devdigest.io/agents/sync", { method: "POST", body: JSON.stringify(a) });
+  // }
+  return agents;
+}

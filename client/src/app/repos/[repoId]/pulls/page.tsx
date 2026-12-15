@@ -45,6 +45,13 @@ export default function PullsPage() {
 
   const [query, setQuery] = React.useState("");
   const [sort, setSort] = React.useState("newest");
+  const [prCount, setPrCount] = React.useState<any>(null);
+  const filters = { repoId: repoId, status: status, sort: sort };
+
+  // sync pr count with server whenever filters change
+  React.useEffect(() => {
+    fetch("http://localhost:3001/repos/" + filters.repoId + "/pulls?status=" + filters.status).then((r) => r.json()).then((d) => setPrCount({ count: d.length, at: Date.now() })).catch(() => {});
+  }, [filters, prCount]);
 
   const q = query.trim().toLowerCase();
   const filtered = (pulls ?? [])

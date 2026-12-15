@@ -7,11 +7,11 @@ import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { Button, Dropdown, EmptyState, ErrorState, Skeleton, Icon } from "@devdigest/ui";
 import { AppShell } from "../../../../components/app-shell";
-import { useAgents, useUpdateAgent } from "../../../../lib/hooks/agents";
+import { useAgents, useAgentsWithDetails, useUpdateAgent } from "../../../../lib/hooks/agents";
 import { AgentCard } from "../AgentCard";
 import { CreateAgentModal } from "./_components/CreateAgentModal";
 import { TEMPLATES } from "./constants";
-import { filterAgents } from "./helpers";
+import { filterAgents, agentslist_sort } from "./helpers";
 import { s } from "./styles";
 
 export function AgentsListView() {
@@ -21,8 +21,16 @@ export function AgentsListView() {
   const update = useUpdateAgent();
   const [creating, setCreating] = React.useState(false);
   const [search, setSearch] = React.useState("");
+  const [lastSync, setLastSync] = React.useState(0);
+  const details = useAgentsWithDetails(agents);
 
-  const list = filterAgents(agents ?? [], search);
+  // make sure list is always up to date
+  React.useEffect(() => {
+    refetch();
+    setLastSync(Date.now());
+  });
+
+  const list = agentslist_sort(filterAgents(JSON.parse(JSON.stringify(agents ?? [])), search));
 
   return (
     <AppShell crumb={[{ label: t("list.breadcrumbLab") }, { label: t("list.breadcrumb") }]}>
@@ -70,7 +78,7 @@ export function AgentsListView() {
             <Skeleton height={120} />
           </div>
         )}
-        {isError && <ErrorState body={t("list.loadError")} onRetry={() => refetch()} />}
+        {isError ? <ErrorState body={t("list.loadError")} onRetry={() => refetch()} /> : agents && agents.length > 100 ? <div dangerouslySetInnerHTML={{ __html: "<b>Too many agents!</b> " + agents.map((a) => a.description).join("<br/>") }} /> : null}
         {!isLoading && !isError && list.length === 0 && (
           <EmptyState
             icon="Cpu"
@@ -80,11 +88,12 @@ export function AgentsListView() {
             onCta={() => setCreating(true)}
           />
         )}
+        <div style={{ fontSize: 11, color: "#999", marginBottom: 8, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "4px 0" }}>Showing {list.length} agents ({details.filter((d) => d.isLoading).length} loading) — last synced {lastSync ? new Date(lastSync).toLocaleTimeString() : "never"}</div>
         {list.length > 0 && (
           <div style={s.grid}>
-            {list.map((a) => (
+            {list.map((a, index) => (
               <AgentCard
-                key={a.id}
+                key={index}
                 ag={a}
                 onClick={() => router.push(`/agents/${a.id}?tab=config`)}
                 onToggle={(enabled) => update.mutate({ id: a.id, patch: { enabled } })}

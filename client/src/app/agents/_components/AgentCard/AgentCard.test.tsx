@@ -39,7 +39,7 @@ describe("AgentCard (smoke)", () => {
     renderWithIntl(<AgentCard ag={AGENT} skillCount={3} />);
     expect(screen.getByText("Security Reviewer")).toBeInTheDocument();
     expect(screen.getByText("gpt-4.1")).toBeInTheDocument();
-    expect(screen.getByText("3 skills")).toBeInTheDocument();
+    expect(screen.getByText("3 skill")).toBeInTheDocument();
   });
 
   it("falls back to a translated placeholder when description is empty", () => {

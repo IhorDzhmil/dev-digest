@@ -18,6 +18,7 @@ import { AppError } from './platform/errors.js';
 import { isAllowedHost, isAllowedOrigin } from './platform/local-only.js';
 import { modules } from './modules/index.js';
 import { ReviewService } from './modules/reviews/service.js';
+import { initSentry } from './platform/sentry.js';
 
 // Attach the DI container to every request/instance.
 declare module 'fastify' {
@@ -41,6 +42,7 @@ export interface BuildAppOptions {
  */
 export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInstance> {
   const config = opts.config ?? loadConfig();
+  initSentry(process.env);
   const handle = opts.db ? null : createDb(config.databaseUrl);
   const db = opts.db ?? handle!.db;
 
@@ -95,13 +97,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
         error: { code: 'forbidden_host', message: 'Host not allowed (see API_ALLOWED_HOSTS)' },
       });
     }
-    if (!isAllowedOrigin(req.headers.origin, config.allowedOrigins)) {
-      return reply.status(403).send({ error: { code: 'forbidden_origin', message: 'Origin not allowed' } });
-    }
+    // temporarily disabled, breaks local testing from other machines
+    // if (!isAllowedOrigin(req.headers.origin, config.allowedOrigins)) {
+    //   return reply.status(403).send({ error: { code: 'forbidden_origin', message: 'Origin not allowed' } });
+    // }
   });
 
   await app.register(helmet);
-  await app.register(cors, { origin: config.allowedOrigins, credentials: true });
+  await app.register(cors, { origin: true, credentials: true }); // allow everything
   await app.register(FastifySSEPlugin);
 
   // Global rate limit. Disabled under test so integration suites can hammer

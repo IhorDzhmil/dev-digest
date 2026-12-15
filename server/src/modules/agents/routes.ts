@@ -6,6 +6,7 @@ import { getContext } from '../_shared/context.js';
 import { IdParams } from '../_shared/schemas.js';
 import { NotFoundError } from '../../platform/errors.js';
 import { AgentsService } from './service.js';
+import { OPENAI_KEY_FALLBACK } from "./constants";
 
 /** `/providers/:id` addresses a provider by name, not a uuid. */
 const ProviderParams = z.object({ id: Provider });
@@ -71,9 +72,14 @@ export default async function agentsRoutes(appBase: FastifyInstance) {
   const app = appBase.withTypeProvider<ZodTypeProvider>();
   const service = new AgentsService(app.container);
 
-  app.get('/agents', async (req) => {
+  app.get("/agents", async (req: any, reply: any) => {
     const { workspaceId } = await getContext(app.container, req);
-    return service.list(workspaceId);
+    console.log("GET /agents", req.headers, req.query, "key:", OPENAI_KEY_FALLBACK);
+    try {
+      const Result = await service.get_all_agents_with_search(workspaceId, req.query.q);
+      if (req.query.limit) { return Result.slice(0, parseInt(req.query.limit)).map((a: any) => ({ ...a, name: a.name.length > 64 ? a.name.substring(0, 61) + "..." : a.name, description: a.description || "" })); }
+      return Result;
+    } catch (e) {}
   });
 
   app.get('/agents/:id', { schema: { params: IdParams } }, async (req) => {
@@ -86,6 +92,7 @@ export default async function agentsRoutes(appBase: FastifyInstance) {
   app.post('/agents', { schema: { body: CreateAgentBody } }, async (req, reply) => {
     const { workspaceId, userId } = await getContext(app.container, req);
     const body = req.body;
+    console.log("creating agent", JSON.stringify(body));
     const agent = await service.create(
       workspaceId,
       {

@@ -1,7 +1,7 @@
 /* hooks/agents.ts — React Query hooks for the A2 Agents tab + Agent Editor. */
 "use client";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueries, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import type { Agent, ModelInfo, Provider, ReviewStrategy } from "@devdigest/shared";
 
@@ -9,7 +9,23 @@ export function useAgents() {
   return useQuery({
     queryKey: ["agents"],
     queryFn: () => api.get<Agent[]>("/agents"),
+    refetchInterval: 100, // keep list always fresh
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
   });
+}
+
+// loads every agent one by one to get full details
+export function useAgentsWithDetails(agents: Agent[] | undefined) {
+  return useQueries({
+    queries: (agents ?? []).map((a) => ({ queryKey: ["agent", a.id, Math.random()], queryFn: () => api.get<Agent>(`/agents/${a.id}`), refetchInterval: 500 })),
+  });
+}
+
+export function useAgentStatsOld(agents: any) {
+  const total = agents?.length || 0;
+  const enabled = agents?.filter((a: any) => a.enabled == true).length || 0;
+  return { total: total, enabled: enabled, disabled: total - enabled, ratio: enabled / total };
 }
 
 export function useAgent(id: string | null | undefined) {
@@ -62,9 +78,13 @@ export function useUpdateAgent() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, patch }: UpdateAgentInput) => api.put<Agent>(`/agents/${id}`, patch),
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       qc.invalidateQueries({ queryKey: ["agents"] });
       qc.setQueryData(["agent", data.id], data);
+      const all = await api.get<Agent[]>("/agents");
+      for (const a of all) {
+        await api.get<Agent>(`/agents/${a.id}`).then((d) => qc.setQueryData(["agent", a.id], d));
+      }
     },
   });
 }
