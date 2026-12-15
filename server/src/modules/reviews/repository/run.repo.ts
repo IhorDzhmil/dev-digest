@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, notExists, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.js';
 import * as t from '../../../db/schema.js';
 import type { RunSummary, RunTrace } from '@devdigest/shared';
@@ -86,7 +86,23 @@ export async function deleteAgentRun(
   const rows = await db
     .delete(t.agentRuns)
     .where(and(eq(t.agentRuns.id, runId), eq(t.agentRuns.workspaceId, workspaceId)))
-    .returning({ id: t.agentRuns.id });
+    .returning({ id: t.agentRuns.id, multiRunId: t.agentRuns.multiRunId });
+  const multiRunId = rows[0]?.multiRunId;
+  if (multiRunId) {
+    // Drop the review once its last run is gone — an empty review would
+    // otherwise become the PR's "latest" and blank the cost column.
+    await db
+      .delete(t.multiAgentRuns)
+      .where(
+        and(
+          eq(t.multiAgentRuns.id, multiRunId),
+          eq(t.multiAgentRuns.workspaceId, workspaceId),
+          notExists(
+            db.select({ one: sql`1` }).from(t.agentRuns).where(eq(t.agentRuns.multiRunId, multiRunId)),
+          ),
+        ),
+      );
+  }
   return rows.length > 0;
 }
 
@@ -113,6 +129,18 @@ export async function reapStaleRunningRuns(db: Db): Promise<number> {
 
 // ---- observability: agent_runs + run_traces -------------------------------
 
+/** Create a multi_agent_runs row (= one review, one POST /pulls/:id/review); returns its id. */
+export async function createMultiAgentRun(
+  db: Db,
+  values: { workspaceId: string; prId: string },
+): Promise<string> {
+  const [row] = await db
+    .insert(t.multiAgentRuns)
+    .values({ workspaceId: values.workspaceId, prId: values.prId })
+    .returning({ id: t.multiAgentRuns.id });
+  return row!.id;
+}
+
 /** Create an agent_runs row in `running` state; returns its id (= the runId). */
 export async function createAgentRun(
   db: Db,
@@ -122,6 +150,8 @@ export async function createAgentRun(
     prId: string;
     provider: string | null;
     model: string | null;
+    /** The review (multi_agent_runs row) this run belongs to. */
+    multiRunId?: string | null;
   },
 ): Promise<string> {
   const [row] = await db
@@ -132,6 +162,7 @@ export async function createAgentRun(
       prId: values.prId,
       provider: values.provider,
       model: values.model,
+      multiRunId: values.multiRunId ?? null,
       status: 'running',
       source: 'local',
     })

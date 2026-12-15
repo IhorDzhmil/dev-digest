@@ -33,6 +33,35 @@ d('AC-S1 migration: agent_runs.cost_usd', () => {
   });
 });
 
+d('AC-S8 migration: agent_runs.multi_run_id', () => {
+  let pg: PgFixture;
+
+  beforeAll(async () => {
+    pg = await startPg();
+  });
+  afterAll(async () => {
+    await pg?.stop();
+  });
+
+  it('AC-S8: schema: multi_run_id is uuid, nullable, FK to multi_agent_runs ON DELETE SET NULL', async () => {
+    const cols = await pg.handle.sql<{ data_type: string; is_nullable: string }[]>`
+      SELECT data_type, is_nullable FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'agent_runs' AND column_name = 'multi_run_id'`;
+    expect(cols).toHaveLength(1);
+    expect(cols[0]!.data_type).toBe('uuid');
+    expect(cols[0]!.is_nullable).toBe('YES');
+
+    const fks = await pg.handle.sql<{ confdeltype: string; target: string }[]>`
+      SELECT c.confdeltype, c.confrelid::regclass::text AS target
+      FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+      WHERE c.contype = 'f' AND c.conrelid = 'agent_runs'::regclass AND a.attname = 'multi_run_id'`;
+    expect(fks).toHaveLength(1);
+    expect(fks[0]!.target).toBe('multi_agent_runs');
+    expect(fks[0]!.confdeltype).toBe('n');
+  });
+});
+
 d('AC-S1 migration: upgrade path + idempotency', () => {
   let container: StartedPostgreSqlContainer;
   let url: string;
@@ -69,6 +98,7 @@ d('AC-S1 migration: upgrade path + idempotency', () => {
     expect(row!.tokensIn).toBe(9000);
     expect(row!.tokensOut).toBe(119);
     expect(row!.costUsd).toBeNull();
+    expect(row!.multiRunId).toBeNull();
 
     await handle.sql`UPDATE agent_runs SET cost_usd = 0.0013 WHERE id = ${run!.id}`;
     const [updated] = await handle.db

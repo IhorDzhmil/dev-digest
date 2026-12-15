@@ -116,6 +116,8 @@ export class ReviewService {
     // stream. The actual (slow) review runs in the background below.
     const runs: { run_id: string; agent_id: string; agent_name: string }[] = [];
     const jobs: { agent: AgentRow; runId: string }[] = [];
+    // One multi_agent_runs row = one review (this POST); every run links to it.
+    const multiRunId = await this.repo.createMultiAgentRun({ workspaceId, prId });
     for (const agent of targets) {
       const runId = await this.repo.createAgentRun({
         workspaceId,
@@ -123,6 +125,7 @@ export class ReviewService {
         prId,
         provider: agent.provider,
         model: agent.model,
+        multiRunId,
       });
       runs.push({ run_id: runId, agent_id: agent.id, agent_name: agent.name });
       jobs.push({ agent, runId });
