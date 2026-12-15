@@ -89,8 +89,8 @@ export async function deleteAgentRun(
     .returning({ id: t.agentRuns.id, multiRunId: t.agentRuns.multiRunId });
   const multiRunId = rows[0]?.multiRunId;
   if (multiRunId) {
-    // Drop the review once its last run is gone — an empty review would
-    // otherwise become the PR's "latest" and blank the cost column.
+    // Drop the batch once its last run is gone — an empty batch would
+    // otherwise become the PR's "latest" and blank the findings counters.
     await db
       .delete(t.multiAgentRuns)
       .where(

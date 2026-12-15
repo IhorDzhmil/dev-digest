@@ -6,14 +6,13 @@
 `GET /repos/:id/pulls` returns, for every PR, how many findings its **latest batch** produced at each
 severity level, plus the ids of that batch's done runs, so the PR list can show severity counters without any
 extra request. A batch is one `multi_agent_runs` row: all agents launched together by one
-`POST /pulls/:id/review`, even if only one agent was launched. This is the same unit the PR-list `cost_usd` uses.
+`POST /pulls/:id/review`, even if only one agent was launched.
 
 ## Context / Why
 Client feature [client/specs/001-severity-counters.md](../../client/specs/001-severity-counters.md)
 (part 2) adds a FINDINGS column to the PR list and a modal with the latest batch's findings. The list only has
-`PrMeta`, which carries `score` and `cost_usd` but no findings. Fetching reviews per row would be N+1
-requests. Same approach as [001-run-cost](001-run-cost.md): store the numbers on `agent_runs` when the
-run completes and aggregate them in the list query that already computes the cost of the latest batch.
+`PrMeta`, which carries no findings. Fetching reviews per row would be N+1 requests. Instead, store the
+numbers on `agent_runs` when the run completes and aggregate them in the existing PR-list query on `agent_runs`.
 
 ## Scope
 - In:
@@ -46,13 +45,13 @@ run completes and aggregate them in the list query that already computes the cos
   `failAll` paths write `NULL`.
 - `src/modules/reviews/repository/run.repo.ts` (+ wrapper in `repository.ts`): `completeAgentRun`
   accepts `criticalCount?`, `warningCount?`, `suggestionCount?` (`number | null`), stored as given, `null` by default.
-- `src/modules/pulls/routes.ts` (`latestCostByPr` block): the existing query, `latest` subquery
-  (newest `multi_agent_runs` row per PR, workspace-scoped) `leftJoin` `agent_runs` (`multi_run_id = latest.id`,
-  `status = 'done'`) `groupBy` PR, which today selects `sum(cost_usd)`, also selects:
+- `src/modules/pulls/routes.ts`: the existing PR-list query on `agent_runs` (done runs of the listed PRs
+  LEFT JOIN the `latest` subquery = newest `multi_agent_runs` row per PR, GROUP BY PR) also selects,
+  restricted with `FILTER (WHERE multi_run_id = latest.id)`:
   - `sum(critical_count)`, `sum(warning_count)`, `sum(suggestion_count)`;
-  - `array_agg(agent_runs.id)` of the joined done runs (filter out the `NULL` produced by the left join).
+  - `array_agg(agent_runs.id)` of the latest batch's done runs.
   No new query.
-- Rules, the same as cost:
+- Rules:
   - Latest batch = the newest `multi_agent_runs` row, **even if it is still running**. Counts are the partial
     sum of its agents that are already `done`; they grow as more agents finish.
   - Failed / cancelled agents of the batch contribute nothing.
@@ -68,7 +67,7 @@ run completes and aggregate them in the list query that already computes the cos
 - ✅ **AC-SRV1** Migration adds `agent_runs.critical_count`, `warning_count`, `suggestion_count` as nullable `integer` with no default; existing rows are kept with `NULL`.
 - ✅ **AC-SRV2** A successful run stores the number of kept findings of each severity; the three numbers add up to `findings_count`.
 - ✅ **AC-SRV3** A failed / cancelled run stores `NULL` in all three columns.
-- ✅ **AC-SRV4** `GET /repos/:id/pulls` returns, for the PR's latest batch (newest `multi_agent_runs` row, even if still running), `findings_counts` = per-severity sums over its `done` runs (failed / cancelled ignored, no dedup) and `latest_run_ids` = those runs' ids. Both are `null` when the batch has no done run or the PR has no batch; `findings_counts` is `null` when the done runs have only `NULL` counts. Workspace-scoped, computed in the existing cost query: no additional DB query.
+- ✅ **AC-SRV4** `GET /repos/:id/pulls` returns, for the PR's latest batch (newest `multi_agent_runs` row, even if still running), `findings_counts` = per-severity sums over its `done` runs (failed / cancelled ignored, no dedup) and `latest_run_ids` = those runs' ids. Both are `null` when the batch has no done run or the PR has no batch; `findings_counts` is `null` when the done runs have only `NULL` counts. Workspace-scoped, computed in the existing PR-list query on `agent_runs`: no additional DB query.
 - ✅ **AC-SRV5** `PrMeta` is updated in both vendored copies (`server/src/vendor/shared`, `client/src/vendor/shared`).
 - ✅ **AC-SRV6** `pnpm typecheck` and `pnpm test` in `server/` pass.
 
