@@ -129,10 +129,15 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
       }
     }
 
-    // Cost of the PR's LATEST review (newest multi_agent_runs row, even if still
-    // running) = SUM(cost_usd) of its done runs. null when that review has no
-    // done run / no recorded cost, or the PR has no review (legacy runs ignored).
-    const latestCostByPr = new Map<string, number | null>();
+    // Cost = SUM(cost_usd) over ALL done runs of the PR (every batch, legacy runs
+    // without multi_run_id included); null when no done run / no recorded cost.
+    // Findings counters + run ids stay on the LATEST batch only (newest
+    // multi_agent_runs row, even if still running) — same query via a filtered join.
+    const costByPr = new Map<string, number | null>();
+    const latestFindingsByPr = new Map<
+      string,
+      { counts: { CRITICAL: number; WARNING: number; SUGGESTION: number } | null; runIds: string[] | null }
+    >();
     if (prIds.length > 0) {
       const latest = container.db
         .selectDistinctOn([t.multiAgentRuns.prId], {
@@ -145,20 +150,42 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
         )
         .orderBy(t.multiAgentRuns.prId, desc(t.multiAgentRuns.ranAt))
         .as('latest');
+      const inLatest = sql`${t.agentRuns.multiRunId} = ${latest.id}`;
       const costRows = await container.db
         .select({
-          prId: latest.prId,
+          prId: t.agentRuns.prId,
           // sum(double precision) is double precision → a JS number (null if all NULL)
           costUsd: sql<number | null>`sum(${t.agentRuns.costUsd})`,
+          // sum(integer) is bigint (string from the driver) → Number() below
+          critical: sql<string | number | null>`sum(${t.agentRuns.criticalCount}) filter (where ${inLatest})`,
+          warning: sql<string | number | null>`sum(${t.agentRuns.warningCount}) filter (where ${inLatest})`,
+          suggestion: sql<string | number | null>`sum(${t.agentRuns.suggestionCount}) filter (where ${inLatest})`,
+          runIds: sql<string[] | null>`array_agg(${t.agentRuns.id}) filter (where ${inLatest})`,
         })
-        .from(latest)
-        .leftJoin(
-          t.agentRuns,
-          and(eq(t.agentRuns.multiRunId, latest.id), eq(t.agentRuns.status, 'done')),
+        .from(t.agentRuns)
+        .leftJoin(latest, eq(latest.prId, t.agentRuns.prId))
+        .where(
+          and(
+            eq(t.agentRuns.workspaceId, workspaceId),
+            inArray(t.agentRuns.prId, prIds),
+            eq(t.agentRuns.status, 'done'),
+          ),
         )
-        .groupBy(latest.prId);
+        .groupBy(t.agentRuns.prId);
       for (const row of costRows) {
-        latestCostByPr.set(row.prId, row.costUsd === null ? null : Number(row.costUsd));
+        if (row.prId === null) continue;
+        costByPr.set(row.prId, row.costUsd === null ? null : Number(row.costUsd));
+        const hasCounts = row.critical !== null || row.warning !== null || row.suggestion !== null;
+        latestFindingsByPr.set(row.prId, {
+          counts: hasCounts
+            ? {
+                CRITICAL: Number(row.critical ?? 0),
+                WARNING: Number(row.warning ?? 0),
+                SUGGESTION: Number(row.suggestion ?? 0),
+              }
+            : null,
+          runIds: row.runIds && row.runIds.length > 0 ? row.runIds : null,
+        });
       }
     }
 
@@ -186,7 +213,9 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
         opened_at: r.openedAt?.toISOString() ?? null,
         updated_at: r.updatedAt?.toISOString() ?? null,
         score: review ? review.score : null,
-        cost_usd: latestCostByPr.get(r.id) ?? null,
+        cost_usd: costByPr.get(r.id) ?? null,
+        findings_counts: latestFindingsByPr.get(r.id)?.counts ?? null,
+        latest_run_ids: latestFindingsByPr.get(r.id)?.runIds ?? null,
       };
     });
   });

@@ -9,7 +9,8 @@ import type { FindingRecord } from "@devdigest/shared";
 import { FindingCard } from "../FindingCard";
 import { useFindingAction } from "../../../../../../../lib/hooks/reviews";
 import { KEY_TO_ACTION } from "./constants";
-import { visibleFindings } from "./helpers";
+import { visibleFindings, countBySeverity } from "./helpers";
+import { SeverityCounters, type SeverityLevel } from "@/components/severity-counters";
 import { s } from "./styles";
 
 export function FindingsPanel({
@@ -28,7 +29,26 @@ export function FindingsPanel({
   const [hideLow, setHideLow] = React.useState(false);
   const [focusIdx, setFocusIdx] = React.useState(0);
 
-  const shown = React.useMemo(() => visibleFindings(findings, hideLow), [findings, hideLow]);
+  const [severity, setSeverity] = React.useState<SeverityLevel | null>(null);
+
+  const counts = React.useMemo(() => countBySeverity(visibleFindings(findings, hideLow)), [findings, hideLow]);
+  const shown = React.useMemo(
+    () => visibleFindings(findings, hideLow, severity),
+    [findings, hideLow, severity],
+  );
+
+  const onSelect = (sev: SeverityLevel) => {
+    setSeverity((cur) => (cur === sev ? null : sev));
+    setFocusIdx(0);
+  };
+
+  const onHideLow = (on: boolean) => {
+    setHideLow(on);
+    if (severity && countBySeverity(visibleFindings(findings, on))[severity] === 0) {
+      setSeverity(null);
+      setFocusIdx(0);
+    }
+  };
 
   // j/k navigation + a/d shortcuts on the focused finding (keyboard).
   React.useEffect(() => {
@@ -48,9 +68,10 @@ export function FindingsPanel({
   return (
     <div>
       <div style={s.toolbar}>
+        <SeverityCounters counts={counts} variant="interactive" active={severity} onSelect={onSelect} />
         <div style={s.toggleGroup}>
           {t("panel.hideLowConfidence")}
-          <Toggle on={hideLow} onChange={setHideLow} size={16} />
+          <Toggle on={hideLow} onChange={onHideLow} size={16} />
         </div>
       </div>
 

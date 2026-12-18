@@ -257,4 +257,31 @@ describe('platform DTOs', () => {
     expect(PrMeta.parse({ ...pr, cost_usd: 0.012 }).cost_usd).toBe(0.012);
     expect(() => PrMeta.parse(pr)).not.toThrow();
   });
+
+  it('AC-SRV5: PrMeta parses with and without findings_counts / latest_run_ids, and with null', () => {
+    const pr = {
+      number: 1,
+      title: 't',
+      author: 'a',
+      branch: 'b',
+      base: 'main',
+      head_sha: 'sha',
+      additions: 1,
+      deletions: 0,
+      files_count: 1,
+      status: 'needs_review',
+    };
+    expect(() => PrMeta.parse(pr)).not.toThrow();
+    const full = PrMeta.parse({
+      ...pr,
+      findings_counts: { CRITICAL: 1, WARNING: 2, SUGGESTION: 3 },
+      latest_run_ids: ['r1', 'r2'],
+    });
+    expect(full.findings_counts).toEqual({ CRITICAL: 1, WARNING: 2, SUGGESTION: 3 });
+    expect(full.latest_run_ids).toEqual(['r1', 'r2']);
+    const nulls = PrMeta.parse({ ...pr, findings_counts: null, latest_run_ids: null });
+    expect(nulls.findings_counts).toBeNull();
+    expect(nulls.latest_run_ids).toBeNull();
+    expect(() => PrMeta.parse({ ...pr, findings_counts: { CRITICAL: 1 } })).toThrow();
+  });
 });

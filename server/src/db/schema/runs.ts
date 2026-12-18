@@ -31,6 +31,10 @@ export const agentRuns = pgTable('agent_runs', {
   /** Total LLM cost of the run in USD (sum over all calls); null when unknown
    *  (failed/cancelled runs, runs recorded before cost tracking). */
   costUsd: doublePrecision('cost_usd'),
+  /** Kept findings per severity, snapshot at completion; null on failed/cancelled/legacy runs. */
+  criticalCount: integer('critical_count'),
+  warningCount: integer('warning_count'),
+  suggestionCount: integer('suggestion_count'),
   /** The review (one POST /pulls/:id/review) this run belongs to; null for legacy runs. */
   multiRunId: uuid('multi_run_id').references(() => multiAgentRuns.id, { onDelete: 'set null' }),
 });

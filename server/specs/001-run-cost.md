@@ -15,7 +15,7 @@ tokens only. Users want to see what each review costs.
 ## Scope
 - In: `agent_runs.cost_usd` column + migration; persist `outcome.costUsd` on success;
   `cost_usd` in `GET /pulls/:id/runs`, `GET /runs/:id/trace` (`stats`) and
-  `GET /repos/:id/pulls` (sum of done runs of the PR's latest review); `agent_runs.multi_run_id` linking
+  `GET /repos/:id/pulls` (sum of all done runs of the PR); `agent_runs.multi_run_id` linking
   each run to its review (`multi_agent_runs` row, one per `POST /pulls/:id/review`); contracts in both vendored copies.
 - Out (non-goals): backfilling old runs, changes to reviewer-core.
 
@@ -25,8 +25,8 @@ tokens only. Users want to see what each review costs.
 - `RunSummary.cost_usd: z.number().nullable()` (`trace.ts`).
 - `RunStats.cost_usd: z.number().nullish()` — nullish because traces persisted before this feature lack the field.
 - DB: `agent_runs.multi_run_id uuid NULL` FK → `multi_agent_runs(id)` ON DELETE SET NULL (migration `0011_*.sql`).
-- `PrMeta.cost_usd: z.number().nullish()` (`platform.ts`, list endpoint only) — USD sum of done runs of the PR's
-  latest review (`multi_agent_runs`); null when none.
+- `PrMeta.cost_usd: z.number().nullish()` (`platform.ts`, list endpoint only) — USD sum of **all** done runs of
+  the PR (every batch, legacy runs included); null when none.
 - Routes (unchanged shapes otherwise): `GET /pulls/:id/runs`, `GET /runs/:id/trace`, `GET /repos/:id/pulls`.
 
 ## Design notes
@@ -38,9 +38,13 @@ tokens only. Users want to see what each review costs.
   and `traceFromBuffer` write `null`.
 - `src/modules/reviews/service.ts` `runReview`: creates one `multi_agent_runs` row (`createMultiAgentRun`) per call and
   passes its id to every `createAgentRun`.
-- `src/modules/pulls/routes.ts`: one workspace-scoped query — `DISTINCT ON (pr_id)` newest `multi_agent_runs`
-  (even if still running) LEFT JOIN done `agent_runs` of it, `SUM(cost_usd)` per PR → `cost_usd`.
-  Legacy runs (`multi_run_id` NULL) are ignored; no fallback.
+- `src/modules/pulls/routes.ts`: one workspace-scoped query, shared with the severity counters
+  ([001-severity-counters](001-severity-counters.md)):
+  - FROM the `done` `agent_runs` of the listed PRs, LEFT JOIN the `latest` subquery (`DISTINCT ON (pr_id)` newest
+    `multi_agent_runs` row) ON `pr_id`, GROUP BY `agent_runs.pr_id`;
+  - `cost_usd = SUM(cost_usd)` over **all** of those runs (any batch, legacy runs with `multi_run_id` NULL included);
+  - the severity sums and `array_agg(id)` use `FILTER (WHERE multi_run_id = latest.id)`, so they stay on the latest batch.
+  - Failed / cancelled runs store `NULL` cost (AC-S3), so they add nothing.
 - `deleteAgentRun` (`run.repo.ts`): after deleting a run, removes its `multi_agent_runs` row when no runs are left.
 
 ## Acceptance criteria
@@ -49,10 +53,10 @@ tokens only. Users want to see what each review costs.
 - ✅ **AC-S3** A failed / cancelled run stores `cost_usd = NULL`.
 - ✅ **AC-S4** `GET /pulls/:id/runs` returns `cost_usd` (number | null) for every run.
 - ✅ **AC-S5** `GET /runs/:id/trace` returns `stats.cost_usd` for new runs; old traces without the field stay valid (nullish).
-- ✅ **AC-S6** `GET /repos/:id/pulls` returns `cost_usd` = SUM of `cost_usd` of the `done` runs of the PR's latest review (`multi_agent_runs` with max `ran_at`, even if in progress); `null` when that review has no done run / all costs NULL, when only legacy runs (no `multi_run_id`) exist, or the PR has no runs. Workspace-scoped.
+- ✅ **AC-S6** `GET /repos/:id/pulls` returns `cost_usd` = SUM of `cost_usd` of **all** `done` runs of the PR (every batch, legacy runs without `multi_run_id` included); `null` when the PR has no done run or all their costs are NULL. Workspace-scoped; computed in the same single query as the severity counters (no extra DB query).
 - ✅ **AC-S7** Contracts `RunSummary`, `RunStats`, `PrMeta` are updated in both vendored copies.
 - ✅ **AC-S8** `POST /pulls/:id/review` (`{all:true}` or one agent) creates exactly one `multi_agent_runs` row; all `agent_runs` it creates have `multi_run_id` = that row. Migration adds `multi_run_id` (uuid, nullable, FK ON DELETE SET NULL; legacy rows NULL).
-- ✅ **AC-S9** Deleting the last run of a review removes its (now empty) `multi_agent_runs` row; the PR's cost falls back to the previous review's sum.
+- ✅ **AC-S9** Deleting the last run of a batch removes its (now empty) `multi_agent_runs` row; deleting any done run lowers the PR's cost by that run's cost.
 
 ## Test plan
 Every `it(...)` name carries its criterion id (e.g. `"AC-S3: failed run stores null cost"`).
@@ -68,12 +72,17 @@ Every `it(...)` name carries its criterion id (e.g. `"AC-S3: failed run stores n
   - AC-S3: mock throws → `status='failed'`, `cost_usd = null`.
   - AC-S4: `GET /pulls/:id/runs` includes `cost_usd`.
   - AC-S5: `GET /runs/:id/trace` includes `stats.cost_usd`.
-  - AC-S6: `GET /repos/:id/pulls` → review with two done runs = sum; older vs newer review → newer sum; failed/running
-    runs ignored; newest review with no done runs → `null`; done NULL-cost + done 0.004 → 0.004, all NULL → `null`;
-    legacy runs without `multi_run_id` → `null`; PR without runs → `null`.
+  - AC-S6: `GET /repos/:id/pulls`:
+    - two batches with done runs → sum of all of them;
+    - legacy run (no `multi_run_id`) + batch runs → summed together;
+    - failed / running runs ignored;
+    - newer batch with no done run yet → the sum of the earlier runs (not `null`);
+    - done NULL-cost + done 0.004 → 0.004; all NULL → `null`;
+    - PR without runs → `null`.
   - AC-S8: `POST /pulls/:id/review {all:true}` with two agents → one `multi_agent_runs` row, both runs linked,
     list cost = sum of both.
-  - AC-S9: `DELETE /runs/:id` for every run of the latest review → row removed, cost = previous review's sum.
+  - AC-S9: `DELETE /runs/:id` for every run of the latest batch → its `multi_agent_runs` row removed;
+    cost = previous total minus the deleted runs' cost.
 - **DB migration** (`test/migration-run-cost.it.test.ts`) — AC-S8: `agent_runs.multi_run_id` uuid, nullable, FK
   `multi_agent_runs` with `confdeltype='n'`; legacy rows get NULL.
 - **Unit** — `test/contracts.test.ts` (AC-S7): `RunSummary` parses with `cost_usd: null` and a number, fails

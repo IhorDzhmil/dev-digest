@@ -89,8 +89,8 @@ export async function deleteAgentRun(
     .returning({ id: t.agentRuns.id, multiRunId: t.agentRuns.multiRunId });
   const multiRunId = rows[0]?.multiRunId;
   if (multiRunId) {
-    // Drop the review once its last run is gone — an empty review would
-    // otherwise become the PR's "latest" and blank the cost column.
+    // Drop the batch once its last run is gone — an empty batch would
+    // otherwise become the PR's "latest" and blank the findings counters.
     await db
       .delete(t.multiAgentRuns)
       .where(
@@ -188,6 +188,10 @@ export async function completeAgentRun(
     error?: string | null;
     /** Total LLM cost in USD; null when unknown (failed/cancelled runs). */
     costUsd?: number | null;
+    /** Kept findings per severity; null on failed/cancelled runs. */
+    criticalCount?: number | null;
+    warningCount?: number | null;
+    suggestionCount?: number | null;
   },
 ): Promise<void> {
   await db
@@ -203,6 +207,9 @@ export async function completeAgentRun(
       blockers: values.blockers ?? null,
       error: values.error ?? null,
       costUsd: values.costUsd ?? null,
+      criticalCount: values.criticalCount ?? null,
+      warningCount: values.warningCount ?? null,
+      suggestionCount: values.suggestionCount ?? null,
     })
     .where(eq(t.agentRuns.id, runId));
 }

@@ -9,3 +9,4 @@ name it `<NNN>-<slug>.md`, and add it to the index below. Keep the status curren
 | # | Spec | Status |
 |---|------|--------|
 | 001 | [Run cost tracking](001-run-cost.md) | done |
+| 001 | [Severity counts in the PR list](001-severity-counters.md) | done |
