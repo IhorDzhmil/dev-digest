@@ -1,6 +1,13 @@
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { createDb, type DbHandle } from '../../src/db/client.js';
 import { runMigrations } from '../../src/db/migrate.js';
+import postgres from 'postgres';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Testcontainers helper: spin a Postgres + pgvector container, run migrations,
@@ -50,4 +57,37 @@ export async function startPg(): Promise<PgFixture> {
       await container.stop();
     },
   };
+}
+
+const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../src/db/migrations');
+
+/**
+ * Apply only the migrations up to and including `tag` (e.g. '0009_complex_runaways').
+ * Copies the migrations folder to a tmp dir and truncates `meta/_journal.json` to the
+ * entries ≤ tag, so drizzle's migrator stops there. Lets tests seed legacy data at an
+ * older schema and then run the rest with `runMigrations`.
+ */
+export async function migrateUpTo(url: string, tag: string): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), 'devdigest-migrate-'));
+  try {
+    await cp(MIGRATIONS_DIR, dir, { recursive: true });
+    const journalPath = join(dir, 'meta', '_journal.json');
+    const journal = JSON.parse(await readFile(journalPath, 'utf8')) as {
+      entries: Array<{ tag: string }>;
+    };
+    const cut = journal.entries.findIndex((e) => e.tag === tag);
+    if (cut < 0) throw new Error(`migrateUpTo: tag ${tag} not in journal`);
+    journal.entries = journal.entries.slice(0, cut + 1);
+    await writeFile(journalPath, JSON.stringify(journal, null, 2));
+
+    const sql = postgres(url, { max: 1 });
+    try {
+      await sql`CREATE EXTENSION IF NOT EXISTS vector`;
+      await migrate(drizzle(sql), { migrationsFolder: dir });
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }

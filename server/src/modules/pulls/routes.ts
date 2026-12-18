@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { PrMeta, PrDetail, GitHubClient, PrReviewComment } from '@devdigest/shared';
 import { PrCommentInput } from '@devdigest/shared';
 import * as t from '../../db/schema.js';
@@ -129,6 +129,39 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
       }
     }
 
+    // Cost of the PR's LATEST review (newest multi_agent_runs row, even if still
+    // running) = SUM(cost_usd) of its done runs. null when that review has no
+    // done run / no recorded cost, or the PR has no review (legacy runs ignored).
+    const latestCostByPr = new Map<string, number | null>();
+    if (prIds.length > 0) {
+      const latest = container.db
+        .selectDistinctOn([t.multiAgentRuns.prId], {
+          id: t.multiAgentRuns.id,
+          prId: t.multiAgentRuns.prId,
+        })
+        .from(t.multiAgentRuns)
+        .where(
+          and(eq(t.multiAgentRuns.workspaceId, workspaceId), inArray(t.multiAgentRuns.prId, prIds)),
+        )
+        .orderBy(t.multiAgentRuns.prId, desc(t.multiAgentRuns.ranAt))
+        .as('latest');
+      const costRows = await container.db
+        .select({
+          prId: latest.prId,
+          // sum(double precision) is double precision → a JS number (null if all NULL)
+          costUsd: sql<number | null>`sum(${t.agentRuns.costUsd})`,
+        })
+        .from(latest)
+        .leftJoin(
+          t.agentRuns,
+          and(eq(t.agentRuns.multiRunId, latest.id), eq(t.agentRuns.status, 'done')),
+        )
+        .groupBy(latest.prId);
+      for (const row of costRows) {
+        latestCostByPr.set(row.prId, row.costUsd === null ? null : Number(row.costUsd));
+      }
+    }
+
     const now = Date.now();
     return rows.map((r) => {
       const review = latestReviewByPr.get(r.id);
@@ -153,6 +186,7 @@ export default async function pullsRoutes(appBase: FastifyInstance) {
         opened_at: r.openedAt?.toISOString() ?? null,
         updated_at: r.updatedAt?.toISOString() ?? null,
         score: review ? review.score : null,
+        cost_usd: latestCostByPr.get(r.id) ?? null,
       };
     });
   });
