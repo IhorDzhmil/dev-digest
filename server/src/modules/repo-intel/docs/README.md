@@ -8,5 +8,5 @@ truth for the pipeline diagram and the facade method list — not repeated here.
 | [facade-contract.md](facade-contract.md) | calling or changing a `repoIntel.*` method; handling degraded results |
 | [indexing-jobs.md](indexing-jobs.md) | touching how/when indexing runs: clone → index, refresh, resync, budgets |
 
-Related: [server CLAUDE.md](../../../../CLAUDE.md) · [architecture](../../../../../docs/architecture.md) ·
+Related: [server AGENTS.md](../../../../AGENTS.md) · [architecture](../../../../../docs/architecture.md) ·
 [INSIGHTS](../INSIGHTS.md) · [specs](../specs/README.md)

@@ -2,8 +2,8 @@
 
 Lessons that cost real time to learn across parts — `scripts/`, `.github/`, Docker/Postgres,
 root configs, client ↔ server ↔ reviewer-core — and are not obvious from the code.
-Not a changelog and not a copy of CLAUDE.md — if a lesson becomes a stable rule,
-promote it to CLAUDE.md (Gotchas). Written by the `engineering-insights` skill
+Not a changelog and not a copy of AGENTS.md — if a lesson becomes a stable rule,
+promote it to AGENTS.md (Gotchas). Written by the `engineering-insights` skill
 (`.claude/skills/engineering-insights/SKILL.md`). **Append-only** — never edit existing entries.
 
 ## Entry format
