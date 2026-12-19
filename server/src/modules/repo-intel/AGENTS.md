@@ -16,6 +16,7 @@ Manual triggers: `GET /repos/:id/index-state` · `POST /repos/:id/resync`.
 - `types.ts` — the `RepoIntel` facade contract + degraded contract (read its header)
 - `service.ts` — `RepoIntelService` facade (`container.repoIntel`) + job handler registration
 - `pipeline/full.ts` · `incremental.ts` · `walk.ts` · `rank.ts` · `repo-map.ts`
+- `ports.ts` — what the service and pipelines need (repository, parser, graph, tokenizer); wired in `container.ts`
 - `repository.ts` — Drizzle access; tables in `src/db/schema/repo-intel.ts`
   (`repo_index_state`, `file_edges`, `file_facts`, `file_rank`, `repo_map_cache`)
   and `src/db/schema/context.ts` (`symbols`, `references`)
@@ -28,6 +29,8 @@ Manual triggers: `GET /repos/:id/index-state` · `POST /repos/:id/resync`.
   (+ `reason`); the facade never throws for "not indexed / flag off / no clone".
 - Indexing runs only as jobs (`repo-intel-index` / `-refresh` / `-resync`) on `JobRunner`;
   HTTP handlers enqueue, never index inline.
+- Index rows are written only by `replaceIndex` / `patchIndex`, one transaction each. Do slow work
+  (parsing, graph) before the call, so a review never reads a half-written index.
 - Changing extraction or the symbol schema → bump `INDEXER_VERSION` (forces full reindex).
 
 ## Gotchas

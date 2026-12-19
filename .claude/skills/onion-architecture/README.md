@@ -5,7 +5,7 @@ inward only: transport and infrastructure depend on use cases and domain rules, 
 
 | | |
 |---|---|
-| **Version** | 1.2.0 |
+| **Version** | 1.2.1 |
 | **Created / updated** | 2026-12-18 / 2026-12-18 |
 | **Scope** | `server/`, `reviewer-core/` (not `client/`) |
 | **License** | MIT |
@@ -19,7 +19,6 @@ inward only: transport and infrastructure depend on use cases and domain rules, 
 | [SKILL.md](SKILL.md) | Layers, placement guide, rules per tool, checklist - what the agent loads |
 | [examples.md](examples.md) | A complete module, transactions, ports, jobs |
 | README.md | Metadata, design decisions, sources |
-| [`server/docs/onion-architecture-debt.md`](../../../server/docs/onion-architecture-debt.md) | Existing code that does not follow the skill yet |
 
 ## Usage
 
@@ -94,7 +93,7 @@ backend skill is added or updated.
 
 ### Tests and import analysis
 
-- [dependency-cruiser: rules reference](https://github.com/sverweij/dependency-cruiser/blob/main/doc/rules-reference.md) - the tool used to compile the debt list
+- [dependency-cruiser: rules reference](https://github.com/sverweij/dependency-cruiser/blob/main/doc/rules-reference.md) - finds imports that break the layers
 - [Testcontainers: PostgreSQL](https://node.testcontainers.org/modules/postgresql/)
 
 All links were checked on 2026-12-18.
@@ -106,9 +105,10 @@ All links were checked on 2026-12-18.
 
 ## Changelog
 
+- **1.2.1** (2026-12-18) - the list of existing violations is closed and removed.
 - **1.2.0** (2026-12-18) - explicit rule: a route takes only services from the container, never
   adapters or repositories.
 - **1.1.0** (2026-12-18) - merged with a second version written independently with skill-creator:
   table of conflicts with other skills, port placement, shared rules, review format, broader
-  trigger description. Existing violations are listed in `server/docs/onion-architecture-debt.md`.
+  trigger description.
 - **1.0.0** (2026-12-18) - first version: layers, rules per tool, examples.

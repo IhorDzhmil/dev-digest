@@ -3,7 +3,7 @@ name: onion-architecture
 description: Enforces Onion Architecture (dependencies point inward only) in the DevDigest backend - server/ and reviewer-core/. Use BEFORE writing, moving, refactoring or reviewing any backend code there, even if nobody says "architecture" - a new endpoint or module, service, repository, Drizzle query, transaction, job, SSE event, adapter, or external SDK/API (GitHub, git, LLM, webhook) - and whenever someone asks "where should this go?", reports a fat route, a layering problem or a circular import. It also settles which skill wins when fastify, drizzle, zod or typescript examples wire things differently. Not for client/ code, library syntax or table design.
 license: MIT
 metadata:
-  version: "1.2.0"
+  version: "1.2.1"
   author: DevDigest
   created: "2026-12-18"
   updated: "2026-12-18"
@@ -158,10 +158,9 @@ Then follow `server/docs/adding-a-module.md` for registration, migrations and co
 
 ## Existing code
 
-Older modules break some of these rules. The known places are listed in
-`server/docs/onion-architecture-debt.md`; tick an item there when you fix it.
-- Do not copy their pattern into new code, even inside the same file.
-- Do not refactor them unless the task asks. Mention the violation instead.
+All modules follow the layers above. If you still find a place that does not:
+- Do not copy its pattern into new code, even inside the same file.
+- Do not refactor it unless the task asks. Mention the violation instead.
 - Extending a violating file: put the new query or rule in the right layer and leave the rest.
 
 Accepted exceptions:
@@ -185,5 +184,5 @@ Accepted exceptions:
 ## Reviewing code
 
 Go through the list above. Report each finding as
-`<file:line> - <what crosses which boundary> - <where it should live>`, and keep new violations
-separate from those already in the debt list.
+`<file:line> - <what crosses which boundary> - <where it should live>`, and keep violations
+the change adds separate from those that were there before.
