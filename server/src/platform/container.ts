@@ -16,6 +16,14 @@ import { LocalNoAuthProvider } from '../adapters/auth/local.js';
 import { OctokitGitHubClient } from '../adapters/github/octokit.js';
 import { SimpleGitClient } from '../adapters/git/simple-git.js';
 import { RipgrepCodeIndex } from '../adapters/codeindex/ripgrep.js';
+import { extractCrons, extractEndpoints } from '../adapters/codeindex/extract.js';
+import {
+  langForFile,
+  parseImports,
+  parseInvocationHeads,
+  parseReferences,
+  parseSymbols,
+} from '../adapters/astgrep/index.js';
 import { OpenAIProvider } from '../adapters/llm/openai.js';
 import { AnthropicProvider } from '../adapters/llm/anthropic.js';
 import { OpenAIEmbedder } from '../adapters/embedder/openai.js';
@@ -36,9 +44,22 @@ import { SettingsService } from '../modules/settings/service.js';
 import { DrizzleWorkspaceRepository } from '../modules/workspace/repository.js';
 import { WorkspaceService } from '../modules/workspace/service.js';
 import type { RepoIntel } from '../modules/repo-intel/types.js';
+import type { CodeParser } from '../modules/repo-intel/ports.js';
+import { DrizzleRepoIntelRepository } from '../modules/repo-intel/repository.js';
 import { RepoIntelService } from '../modules/repo-intel/service.js';
 import { type DepGraph, DepCruiseGraph } from '../adapters/depgraph/index.js';
 import { type Tokenizer, TiktokenTokenizer } from '../adapters/tokenizer/index.js';
+
+/** In-process source parsers behind the repo-intel `CodeParser` port. */
+export const codeParser: CodeParser = {
+  supports: (file) => langForFile(file) !== null,
+  parseSymbols,
+  parseReferences,
+  parseImports,
+  parseInvocationHeads,
+  extractEndpoints,
+  extractCrons,
+};
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -79,7 +100,6 @@ export class Container {
 
   // Shared repository: agents are managed by one module and run by another.
   private _agentsRepo?: DrizzleAgentsRepository;
-  private _repoIntel?: RepoIntel;
   private _depgraph?: DepGraph;
   private _tokenizer?: Tokenizer;
   private _priceBook?: PriceBook;
@@ -87,6 +107,7 @@ export class Container {
   // Use cases, one service per module. Routes call these.
   private _agentsService?: AgentsService;
   private _pullsService?: PullsService;
+  private _repoIntelService?: RepoIntelService;
   private _repoService?: RepoService;
   private _reviewService?: ReviewService;
   private _settingsService?: SettingsService;
@@ -176,9 +197,21 @@ export class Container {
    * Tests inject a mock via `ContainerOverrides.repoIntel`.
    */
   get repoIntel(): RepoIntel {
-    if (this.overrides.repoIntel) return this.overrides.repoIntel;
-    this._repoIntel ??= new RepoIntelService(this);
-    return this._repoIntel;
+    return this.overrides.repoIntel ?? this.repoIntelService;
+  }
+
+  /** The indexer behind the facade: job handlers and manual resync. */
+  get repoIntelService(): RepoIntelService {
+    return (this._repoIntelService ??= new RepoIntelService({
+      repository: new DrizzleRepoIntelRepository(this.db),
+      git: this.git,
+      codeIndex: this.codeIndex,
+      parser: codeParser,
+      depgraph: this.depgraph,
+      tokenizer: this.tokenizer,
+      jobs: this.jobs,
+      enabled: this.config.repoIntelEnabled,
+    }));
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

@@ -11,7 +11,7 @@ import { eq } from 'drizzle-orm';
 import { startPg, dockerAvailable, type PgFixture } from './helpers/pg.js';
 import { seed } from '../src/db/seed.js';
 import * as t from '../src/db/schema.js';
-import { RepoIntelRepository } from '../src/modules/repo-intel/repository.js';
+import { DrizzleRepoIntelRepository } from '../src/modules/repo-intel/repository.js';
 import { MAX_INDEXED_NAME_LEN } from '../src/db/schema/context.js';
 
 const hasDocker = await dockerAvailable();
@@ -20,7 +20,7 @@ const d = hasDocker ? describe : describe.skip;
 d('symbols/references: oversized indexed names are clamped, never crash the insert', () => {
   let pg: PgFixture;
   let repoId: string;
-  let repo: RepoIntelRepository;
+  let repo: DrizzleRepoIntelRepository;
 
   beforeAll(async () => {
     pg = await startPg();
@@ -31,7 +31,7 @@ d('symbols/references: oversized indexed names are clamped, never crash the inse
       .values({ workspaceId: ws!.id, owner: 'acme', name: 'big', fullName: 'acme/big' })
       .returning();
     repoId = r!.id;
-    repo = new RepoIntelRepository(pg.handle.db);
+    repo = new DrizzleRepoIntelRepository(pg.handle.db);
   });
   afterAll(async () => {
     await pg?.stop();

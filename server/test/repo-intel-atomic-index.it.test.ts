@@ -11,10 +11,11 @@ import { startPg, dockerAvailable, type PgFixture } from './helpers/pg.js';
 import { withFailingWrite } from './helpers/failing-write.js';
 import { seed } from '../src/db/seed.js';
 import * as t from '../src/db/schema.js';
-import { RepoIntelRepository } from '../src/modules/repo-intel/repository.js';
+import { DrizzleRepoIntelRepository } from '../src/modules/repo-intel/repository.js';
 import { runFullIndex } from '../src/modules/repo-intel/pipeline/full.js';
 import { runIncremental } from '../src/modules/repo-intel/pipeline/incremental.js';
-import type { Container } from '../src/platform/container.js';
+import type { IndexerDeps } from '../src/modules/repo-intel/ports.js';
+import { codeParser } from '../src/platform/container.js';
 
 const hasDocker = await dockerAvailable();
 const d = hasDocker ? describe : describe.skip;
@@ -23,26 +24,15 @@ d('repo-intel index writes are atomic', () => {
   let pg: PgFixture;
   let root: string;
   let repoId: string;
-  let repository: RepoIntelRepository;
+  let deps: IndexerDeps;
   let repoSeq = 0;
 
   let head: string;
   let changed: string[];
   let graphError: Error | null;
 
-  const container = {
-    git: { currentHead: async () => head, diffNameOnly: async () => changed },
-    depgraph: {
-      buildEdges: async () => {
-        if (graphError) throw graphError;
-        return [{ from: 'src/caller.ts', to: 'src/util.ts' }];
-      },
-    },
-    tokenizer: { count: (text: string) => Math.ceil(text.length / 4) },
-  } as unknown as Container;
-
-  const full = () => runFullIndex(container, repository, { repoId });
-  const incremental = () => runIncremental(container, repository, { repoId });
+  const full = () => runFullIndex(deps, { repoId });
+  const incremental = () => runIncremental(deps, { repoId });
 
   async function writeSource(rel: string, text: string) {
     await mkdir(join(root, 'src'), { recursive: true });
@@ -73,7 +63,18 @@ d('repo-intel index writes are atomic', () => {
   beforeAll(async () => {
     pg = await startPg();
     await seed(pg.handle.db);
-    repository = new RepoIntelRepository(pg.handle.db);
+    deps = {
+      repository: new DrizzleRepoIntelRepository(pg.handle.db),
+      git: { currentHead: async () => head, diffNameOnly: async () => changed },
+      parser: codeParser,
+      depgraph: {
+        buildEdges: async () => {
+          if (graphError) throw graphError;
+          return [{ from: 'src/caller.ts', to: 'src/util.ts' }];
+        },
+      },
+      tokenizer: { count: (text) => Math.ceil(text.length / 4) },
+    };
   });
   afterAll(async () => {
     await pg?.stop();

@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { RepoIntelService } from '../src/modules/repo-intel/service.js';
-import type { RepoBasics } from '../src/modules/repo-intel/repository.js';
+import type { RepoBasics, RepoIntelRepository } from '../src/modules/repo-intel/ports.js';
 import type { IndexState } from '../src/modules/repo-intel/types.js';
+import { codeParser } from '../src/platform/container.js';
+import { MockGitClient } from '../src/adapters/mocks.js';
 
 /**
  * T1.4 — Facade degraded contract (acceptance #10).
@@ -11,8 +13,7 @@ import type { IndexState } from '../src/modules/repo-intel/types.js';
  * blast, hooks) downgrade to their pre-T1.3 behavior on these returns; if any
  * method threw or returned malformed shape, every consumer would crash.
  *
- * No Postgres, no clone. The service's `repo` (RepoIntelRepository) is patched
- * to return null/[] so we exercise the degraded paths cleanly.
+ * No Postgres, no clone. The repository is a fake that returns null so we exercise the degraded paths cleanly.
  */
 
 function buildDegradedService(opts: {
@@ -20,24 +21,20 @@ function buildDegradedService(opts: {
   basics?: RepoBasics | null;
   indexStateRow?: IndexState | null;
 }): RepoIntelService {
-  const container = {
-    config: { repoIntelEnabled: opts.flag },
-    db: {} as never,
-    // codeIndex is reached by getBlastRadius; we stub minimal behaviour.
-    codeIndex: {
-      symbols: async () => [],
-      references: async () => [],
-    } as never,
-  } as never;
-  const svc = new RepoIntelService(container);
-  (svc as unknown as { repo: Record<string, unknown> }).repo = {
+  const repository = {
     getRepoBasics: async () => opts.basics ?? null,
     tryGetIndexState: async () => opts.indexStateRow ?? null,
-    getCachedSymbols: async () => [],
-    getCachedSymbolsForFiles: async () => [],
-    getCachedReferencesTo: async () => [],
-  };
-  return svc;
+  } as Partial<RepoIntelRepository> as RepoIntelRepository;
+  return new RepoIntelService({
+    repository,
+    git: new MockGitClient(),
+    codeIndex: { symbols: async () => [], references: async () => [] },
+    parser: codeParser,
+    depgraph: { buildEdges: async () => [] },
+    tokenizer: { count: (text: string) => text.length },
+    jobs: { register: () => {}, enqueue: async () => ({ id: 'job' }) },
+    enabled: opts.flag,
+  });
 }
 
 describe('RepoIntel facade — degraded contract (flag off)', () => {
