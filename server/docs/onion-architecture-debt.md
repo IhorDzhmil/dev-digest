@@ -12,26 +12,27 @@ drift; search for the symbol.
 
 ## 1. Writes that should be atomic
 
-`server/src` has no `db.transaction` at all, so a failure between two statements leaves partial data.
+A failure between two statements leaves partial data. Fixed items are covered by
+`test/atomic-writes.it.test.ts`.
 
 ### Can lose or corrupt user data
 - [ ] **PR refresh**, `GET /pulls/:id` in [pulls/routes.ts](../src/modules/pulls/routes.ts#L245): deletes
   files, inserts files, deletes commits, inserts commits, updates the PR. A failure leaves the PR
   without files or commits until the next successful refresh. → One repository method with a transaction.
-- [ ] **`AgentsRepository.setSkills`** in [agents/repository.ts](../src/modules/agents/repository.ts#L229):
+- [x] **`AgentsRepository.setSkills`** in [agents/repository.ts](../src/modules/agents/repository.ts#L229):
   deletes all links, then inserts. A failed insert leaves the agent with no skills. → `db.transaction`.
-- [ ] **`AgentsRepository.insert` / `update`** in [agents/repository.ts](../src/modules/agents/repository.ts#L85):
+- [x] **`AgentsRepository.insert` / `update`** in [agents/repository.ts](../src/modules/agents/repository.ts#L85):
   the agent is saved before its `agent_versions` snapshot. A failure leaves a version without a snapshot.
   → `db.transaction`.
-- [ ] **Saving a review**, [reviews/run-executor.ts](../src/modules/reviews/run-executor.ts#L219): review,
+- [x] **Saving a review**, [reviews/run-executor.ts](../src/modules/reviews/run-executor.ts#L219): review,
   findings, `markReviewed` and `completeAgentRun` are separate writes. A failure can leave a stored
   review on a run marked `failed`. → One method or a `UnitOfWork`; keep the trace outside it.
 
 ### Leaves inconsistent rows
-- [ ] **`deleteAgentRun`** in [run.repo.ts](../src/modules/reviews/repository/run.repo.ts#L78): review, run and
+- [x] **`deleteAgentRun`** in [run.repo.ts](../src/modules/reviews/repository/run.repo.ts#L78): review, run and
   empty batch are deleted separately. A failure leaves a run without its review, or an empty batch that
   becomes the PR's latest. → `db.transaction`.
-- [ ] **Starting a review**, [reviews/service.ts](../src/modules/reviews/service.ts#L120): the
+- [x] **Starting a review**, [reviews/service.ts](../src/modules/reviews/service.ts#L120): the
   `multi_agent_runs` row and each `agent_runs` row are created one by one. A failure leaves `running`
   rows that nothing executes until the restart cleanup. → One repository method.
 - [ ] **`PUT /settings`** in [settings/routes.ts](../src/modules/settings/routes.ts#L53): saves keys one by one, so

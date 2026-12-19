@@ -21,6 +21,8 @@ export type ReviewRow = typeof t.reviews.$inferSelect;
 import * as reviewRepo from './repository/review.repo.js';
 import * as runRepo from './repository/run.repo.js';
 import * as pullRepo from './repository/pull.repo.js';
+import type { InsertReview } from './repository/review.repo.js';
+import type { RunCompletion } from './repository/run.repo.js';
 
 export class ReviewRepository {
   constructor(private db: Db) {}
@@ -40,24 +42,6 @@ export class ReviewRepository {
   }
 
   // ---- reviews + findings -------------------------------------------------
-
-  insertReview(values: {
-    workspaceId: string;
-    prId: string;
-    agentId: string | null;
-    runId: string | null;
-    kind: 'summary' | 'review';
-    verdict: string | null;
-    summary: string | null;
-    score: number | null;
-    model: string | null;
-  }): Promise<ReviewRow> {
-    return reviewRepo.insertReview(this.db, values);
-  }
-
-  insertFindings(reviewId: string, findings: Finding[]): Promise<FindingRow[]> {
-    return reviewRepo.insertFindings(this.db, reviewId, findings);
-  }
 
   /** Reviews for a PR (newest first), each with its findings. */
   reviewsForPull(prId: string): Promise<{ review: ReviewRow; findings: FindingRow[] }[]> {
@@ -137,52 +121,37 @@ export class ReviewRepository {
 
   // ---- observability: agent_runs + run_traces ----------------------------
 
-  /** Create a multi_agent_runs row (= one review); returns its id. */
-  createMultiAgentRun(values: { workspaceId: string; prId: string }): Promise<string> {
-    return runRepo.createMultiAgentRun(this.db, values);
-  }
-
-  /** Create an agent_runs row in `running` state; returns its id (= the runId). */
-  createAgentRun(values: {
+  /** Start one review: the batch row and a `running` row per agent, all or nothing. */
+  startReviewRuns(values: {
     workspaceId: string;
-    agentId: string | null;
     prId: string;
-    provider: string | null;
-    model: string | null;
-    multiRunId?: string | null;
-  }): Promise<string> {
-    return runRepo.createAgentRun(this.db, values);
+    agents: { id: string; provider: string; model: string }[];
+  }): Promise<string[]> {
+    return runRepo.startReviewRuns(this.db, values);
   }
 
-  completeAgentRun(
-    runId: string,
-    values: {
-      status: 'done' | 'failed' | 'cancelled';
-      durationMs: number;
-      tokensIn: number;
-      tokensOut: number;
-      findingsCount: number;
-      grounding: string;
-      /** Review score (0-100); null on failed/cancelled runs. */
-      score?: number | null;
-      /** Findings that tripped the agent's gate; 0 on failed/cancelled runs. */
-      blockers?: number | null;
-      /** Failure reason (status='failed') / cancellation note. Null clears it. */
-      error?: string | null;
-      /** Total LLM cost in USD; null when unknown (failed/cancelled runs). */
-      costUsd?: number | null;
-      /** Kept findings per severity; null on failed/cancelled runs. */
-      criticalCount?: number | null;
-      warningCount?: number | null;
-      suggestionCount?: number | null;
-    },
-  ): Promise<void> {
+  completeAgentRun(runId: string, values: RunCompletion): Promise<void> {
     return runRepo.completeAgentRun(this.db, runId, values);
   }
 
-  /** Record the head SHA a review ran against (PR-list freshness derivation). */
-  markReviewed(prId: string, sha: string): Promise<void> {
-    return pullRepo.markReviewed(this.db, prId, sha);
+  /**
+   * Save a finished review in one transaction: the review, its findings, the
+   * reviewed commit on the PR and the run's final state.
+   */
+  saveCompletedReview(values: {
+    review: InsertReview;
+    findings: Finding[];
+    reviewedSha: string;
+    runId: string;
+    completion: RunCompletion;
+  }): Promise<{ review: ReviewRow; findings: FindingRow[] }> {
+    return this.db.transaction(async (tx) => {
+      const review = await reviewRepo.insertReview(tx, values.review);
+      const findings = await reviewRepo.insertFindings(tx, review.id, values.findings);
+      await pullRepo.markReviewed(tx, values.review.prId, values.reviewedSha);
+      await runRepo.completeAgentRun(tx, values.runId, values.completion);
+      return { review, findings };
+    });
   }
 
   /** Persist the WHOLE run log as ONE document. PK = runId → agent_runs. */

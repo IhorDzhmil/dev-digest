@@ -8,7 +8,7 @@ How a single review run is born, streamed, persisted, and ended. Code:
 
 ```mermaid
 stateDiagram-v2
-  [*] --> running: POST /pulls/:id/review (createAgentRun per agent)
+  [*] --> running: POST /pulls/:id/review (startReviewRuns: one batch + a row per agent)
   running --> done: runOneAgent persisted review + trace
   running --> failed: error in pre-work or agent run
   running --> cancelled: POST /runs/:id/cancel
@@ -32,8 +32,8 @@ stateDiagram-v2
   2. If `agent.repoIntel !== false`: callers digest, repo map, rank note (all best-effort;
      enrichment errors become info lines, never a failed run)
   3. `reviewPullRequest(...)` from reviewer-core with `checkCancelled` and `onEvent`
-  4. Persist `reviews` + grounded `findings`, `markReviewed(pull.id, headSha)`
-  5. `completeAgentRun(done, tokens, grounding, score, blockers)` where
+  4. `saveCompletedReview` — one transaction: `reviews` + grounded `findings`, the reviewed SHA on the PR
+  5. …and the final run state (`done`, tokens, grounding, score, blockers) where
      `blockers = countBlockers(findings, agent.ciFailOn)` (deterministic, not the model verdict)
   6. `saveRunTrace` — ONE `RunTrace` JSON doc (config, stats, prompt assembly, raw output, log)
   7. `runBus.complete(runId)`

@@ -215,25 +215,6 @@ export class ReviewRunExecutor {
 
       const keptFindings = outcome.review.findings;
 
-      // ---- Persist review + findings ----------------------------------------
-      const review = await this.repo.insertReview({
-        workspaceId,
-        prId: pull.id,
-        agentId: agent.id,
-        runId,
-        kind: 'review',
-        verdict: outcome.review.verdict,
-        summary: outcome.review.summary,
-        score: outcome.review.score,
-        model: agent.model,
-      });
-      const findingRows = await this.repo.insertFindings(review.id, keptFindings);
-      runLog.result(`Persisted review ${review.id} with ${findingRows.length} finding(s)`);
-
-      // Mark the commit this review ran against so the PR list can tell
-      // reviewed / needs-review (head moved) / stale apart.
-      await this.repo.markReviewed(pull.id, pull.headSha);
-
       const durationMs = Date.now() - start;
 
       // Deterministic blocker count (severity ≥ the agent's gate) — the signal
@@ -241,23 +222,43 @@ export class ReviewRunExecutor {
       const blockers = countBlockers(keptFindings, agent.ciFailOn);
       const sevCount = (sev: string) => keptFindings.filter((f) => f.severity === sev).length;
 
-      // ---- Observability: agent_runs + ONE run_traces document --------------
-      await this.repo.completeAgentRun(runId, {
-        status: 'done',
-        durationMs,
-        tokensIn,
-        tokensOut,
-        findingsCount: findingRows.length,
-        grounding,
-        score: outcome.review.score,
-        blockers,
-        error: null,
-        costUsd,
-        criticalCount: sevCount('CRITICAL'),
-        warningCount: sevCount('WARNING'),
-        suggestionCount: sevCount('SUGGESTION'),
+      // ---- Persist review + findings + final run state (all or nothing) -----
+      // `reviewedSha` marks the commit this review ran against so the PR list
+      // can tell reviewed / needs-review (head moved) / stale apart.
+      const { review, findings: findingRows } = await this.repo.saveCompletedReview({
+        review: {
+          workspaceId,
+          prId: pull.id,
+          agentId: agent.id,
+          runId,
+          kind: 'review',
+          verdict: outcome.review.verdict,
+          summary: outcome.review.summary,
+          score: outcome.review.score,
+          model: agent.model,
+        },
+        findings: keptFindings,
+        reviewedSha: pull.headSha,
+        runId,
+        completion: {
+          status: 'done',
+          durationMs,
+          tokensIn,
+          tokensOut,
+          findingsCount: keptFindings.length,
+          grounding,
+          score: outcome.review.score,
+          blockers,
+          error: null,
+          costUsd,
+          criticalCount: sevCount('CRITICAL'),
+          warningCount: sevCount('WARNING'),
+          suggestionCount: sevCount('SUGGESTION'),
+        },
       });
+      runLog.result(`Persisted review ${review.id} with ${findingRows.length} finding(s)`);
 
+      // ---- Observability: ONE run_traces document ---------------------------
       const trace: RunTrace = {
         config: {
           agent: agent.name,
