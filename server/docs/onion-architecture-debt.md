@@ -76,7 +76,7 @@ Each item lists what the file should stop importing. The target is a `deps` obje
   [pipeline/incremental.ts](../src/modules/repo-intel/pipeline/incremental.ts): the same four
 - [ ] [pipeline/repo-map.ts](../src/modules/repo-intel/pipeline/repo-map.ts): the repository, `adapters/tokenizer`
 - [ ] [pipeline/rank.ts](../src/modules/repo-intel/pipeline/rank.ts): types from `repository.ts`
-- [ ] [index.ts](../src/modules/repo-intel/index.ts): re-exports the repository to other modules
+- [x] `index.ts`: re-exported the repository to other modules; removed, nobody used it
 
 **repos**
 - [ ] [service.ts](../src/modules/repos/service.ts): `Container`, the repository, and `repo-intel/constants` (import
@@ -92,6 +92,6 @@ Each item lists what the file should stop importing. The target is a `deps` obje
 
 ## 4. Adapters that know a module
 
-- [ ] [adapters/astgrep](../src/adapters/astgrep/index.ts) and
+- [x] [adapters/astgrep](../src/adapters/astgrep/index.ts) and
   [adapters/depgraph](../src/adapters/depgraph/index.ts) import `repo-intel/constants`. → Pass the values
   as arguments, or move them inward.
