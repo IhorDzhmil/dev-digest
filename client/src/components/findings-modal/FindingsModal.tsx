@@ -72,7 +72,7 @@ export function FindingsModal({
                 </div>
                 <div style={s.meta}>
                   <span className="mono">{`${f.file}:${f.start_line}`}</span>
-                  <span>{`${Math.round(f.confidence * 100)}% conf`}</span>
+                  <span>{t("findingsModal.confidence", { percent: Math.round(f.confidence * 100) })}</span>
                   {agentName ? <span style={s.agent}>{agentName}</span> : null}
                 </div>
                 <div style={s.description} title={f.rationale}>
