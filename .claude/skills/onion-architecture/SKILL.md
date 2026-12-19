@@ -3,7 +3,7 @@ name: onion-architecture
 description: Enforces Onion Architecture (dependencies point inward only) in the DevDigest backend - server/ and reviewer-core/. Use BEFORE writing, moving, refactoring or reviewing any backend code there, even if nobody says "architecture" - a new endpoint or module, service, repository, Drizzle query, transaction, job, SSE event, adapter, or external SDK/API (GitHub, git, LLM, webhook) - and whenever someone asks "where should this go?", reports a fat route, a layering problem or a circular import. It also settles which skill wins when fastify, drizzle, zod or typescript examples wire things differently. Not for client/ code, library syntax or table design.
 license: MIT
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
   author: DevDigest
   created: "2026-12-18"
   updated: "2026-12-18"
@@ -26,11 +26,18 @@ Code samples: [examples.md](examples.md). Sources and rationale: [README.md](REA
 | **Domain** - decisions, invariants, calculations | `reviewer-core/src`, `modules/<m>/domain.ts` (or `domain/`), `@devdigest/shared` | domain, `@devdigest/shared`, `platform/errors.ts` | everything else |
 | **Application** - use cases and the ports they need | `modules/<m>/service.ts`, executors, pipelines, `modules/<m>/ports.ts` | domain, own ports, `@devdigest/shared`, pure `platform/*` helpers | `db/*`, `drizzle-orm`, `adapters/*`, `fastify`, vendor SDKs, `repository.ts`, `Container` |
 | **Infrastructure** - port implementations | `modules/<m>/repository.ts`, `adapters/*`, `db/*` | ports, domain, its own library | `routes.ts`, `service.ts`; adapters import no module at all |
-| **Presentation** - transport | `modules/<m>/routes.ts` | Fastify, Zod, `_shared/*`, `app.container` | `db/*`, `drizzle-orm`, `adapters/*`, `repository.ts` |
+| **Presentation** - transport | `modules/<m>/routes.ts` | Fastify, Zod, `_shared/*`, `app.container` (services only, see below) | `db/*`, `drizzle-orm`, `adapters/*`, `repository.ts` |
 | **Composition root** - wiring | `platform/container.ts`, `app.ts`, `server.ts` | anything | - |
 
 Presentation and infrastructure share the outer ring but do not talk to each other:
 a route reaches the database only through a service.
+
+**A route takes only services from the container, never adapters or repositories.** The container
+hides the import, not the dependency: `container.github()`, `container.llm()`, `container.git`,
+`container.secrets` or `container.reviewRepo` in `routes.ts` is the same violation as importing the
+adapter or repository. Call `container.<name>Service` and let the service use the port.
+Two things are not adapters and stay allowed: the `container.repoIntel` facade, and
+`container.runBus` for streaming SSE. `getContext()` handles auth.
 
 ## Where does this code go?
 
@@ -168,6 +175,7 @@ Accepted exceptions:
 
 - [ ] Imports in every file you touched point inward, `import type` included (table at the top).
 - [ ] No `container.db` outside `container.ts`.
+- [ ] No adapter or repository taken from the container in `routes.ts` (`github()`, `llm()`, `git`, `secrets`, `*Repo`).
 - [ ] Routes contain no business decisions: no loops, no fallback `try/catch`, one service call.
 - [ ] Repositories and adapters store and translate; they do not decide.
 - [ ] No `*Row`, SDK or `tx` type in a port signature.

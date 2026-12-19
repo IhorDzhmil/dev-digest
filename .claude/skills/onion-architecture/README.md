@@ -5,7 +5,7 @@ inward only: transport and infrastructure depend on use cases and domain rules, 
 
 | | |
 |---|---|
-| **Version** | 1.1.0 |
+| **Version** | 1.2.0 |
 | **Created / updated** | 2026-12-18 / 2026-12-18 |
 | **Scope** | `server/`, `reviewer-core/` (not `client/`) |
 | **License** | MIT |
@@ -106,6 +106,8 @@ All links were checked on 2026-12-18.
 
 ## Changelog
 
+- **1.2.0** (2026-12-18) - explicit rule: a route takes only services from the container, never
+  adapters or repositories.
 - **1.1.0** (2026-12-18) - merged with a second version written independently with skill-creator:
   table of conflicts with other skills, port placement, shared rules, review format, broader
   trigger description. Existing violations are listed in `server/docs/onion-architecture-debt.md`.
