@@ -76,11 +76,7 @@ export class PullsService {
     const repo = await this.requireRepo(workspaceId, repoId);
     const gh = await this.deps.github();
     const found = await gh.listPullRequests(refOf(repo));
-    await this.deps.pulls.importPulls(
-      workspaceId,
-      repo.id,
-      found.map((pr) => ({ ...pr, opened_at: null })),
-    );
+    await this.deps.pulls.importPulls(workspaceId, repo.id, found);
     await this.deps.pulls.markPolled(workspaceId, repo.id, this.deps.now());
     return { synced: found.length };
   }
@@ -88,12 +84,10 @@ export class PullsService {
   /** Full PR detail, refreshed from GitHub when it is reachable. */
   async detail(workspaceId: string, prId: string, log: Log): Promise<PrDetail> {
     const { pull, repo } = await this.requirePull(workspaceId, prId);
+    let detail: PrDetail;
     try {
       const gh = await this.deps.github();
-      const detail = await gh.getPullRequest(refOf(repo), pull.number);
-      const saved = await this.deps.pulls.replaceDetail(workspaceId, pull.id, detail);
-      if (!saved) throw new NotFoundError('Pull request not found');
-      return { ...detail, id: pull.id };
+      detail = await gh.getPullRequest(refOf(repo), pull.number);
     } catch (err) {
       log.warn(
         { err },
@@ -101,6 +95,10 @@ export class PullsService {
       );
       return this.storedDetail(workspaceId, pull);
     }
+    // Outside the try: a failed save is an error, not "offline".
+    const saved = await this.deps.pulls.replaceDetail(workspaceId, pull.id, detail);
+    if (!saved) throw new NotFoundError('Pull request not found');
+    return { ...detail, id: pull.id };
   }
 
   // ---- Inline review comments (Files changed tab) -------------------------

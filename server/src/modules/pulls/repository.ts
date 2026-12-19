@@ -223,44 +223,53 @@ export class DrizzlePullsRepository implements PullsRepository {
   }
 
   async replaceDetail(workspaceId: string, prId: string, detail: PrDetail): Promise<boolean> {
-    if (!(await this.getPull(workspaceId, prId))) return false;
+    return this.db.transaction(async (tx) => {
+      // The lock makes concurrent refreshes wait for each other; otherwise both
+      // would delete the old files and then both insert the new ones.
+      const [pull] = await tx
+        .select({ id: t.pullRequests.id })
+        .from(t.pullRequests)
+        .where(ownPull(workspaceId, prId))
+        .for('update');
+      if (!pull) return false;
 
-    await this.db.delete(t.prFiles).where(eq(t.prFiles.prId, prId));
-    if (detail.files.length > 0) {
-      await this.db.insert(t.prFiles).values(
-        detail.files.map((f) => ({
-          prId,
-          path: f.path,
-          additions: f.additions,
-          deletions: f.deletions,
-          patch: f.patch ?? null,
-        })),
-      );
-    }
-    await this.db.delete(t.prCommits).where(eq(t.prCommits.prId, prId));
-    if (detail.commits.length > 0) {
-      await this.db.insert(t.prCommits).values(
-        detail.commits.map((c) => ({
-          prId,
-          sha: c.sha,
-          message: c.message,
-          author: c.author,
-          committedAt: toDate(c.committed_at),
-        })),
-      );
-    }
-    await this.db
-      .update(t.pullRequests)
-      .set({
-        body: detail.body ?? null,
-        // Diff stats aren't on GitHub's PR-list payload — backfill them from
-        // the detail fetch so the Pull Requests list shows real size/files.
-        additions: detail.additions,
-        deletions: detail.deletions,
-        filesCount: detail.files_count,
-      })
-      .where(ownPull(workspaceId, prId));
-    return true;
+      await tx.delete(t.prFiles).where(eq(t.prFiles.prId, prId));
+      if (detail.files.length > 0) {
+        await tx.insert(t.prFiles).values(
+          detail.files.map((f) => ({
+            prId,
+            path: f.path,
+            additions: f.additions,
+            deletions: f.deletions,
+            patch: f.patch ?? null,
+          })),
+        );
+      }
+      await tx.delete(t.prCommits).where(eq(t.prCommits.prId, prId));
+      if (detail.commits.length > 0) {
+        await tx.insert(t.prCommits).values(
+          detail.commits.map((c) => ({
+            prId,
+            sha: c.sha,
+            message: c.message,
+            author: c.author,
+            committedAt: toDate(c.committed_at),
+          })),
+        );
+      }
+      await tx
+        .update(t.pullRequests)
+        .set({
+          body: detail.body ?? null,
+          // Diff stats aren't on GitHub's PR-list payload — backfill them from
+          // the detail fetch so the Pull Requests list shows real size/files.
+          additions: detail.additions,
+          deletions: detail.deletions,
+          filesCount: detail.files_count,
+        })
+        .where(ownPull(workspaceId, prId));
+      return true;
+    });
   }
 
   async markPolled(workspaceId: string, repoId: string, at: Date): Promise<void> {

@@ -64,7 +64,7 @@ export interface PullsRepository {
   /** Insert new PRs and refresh known ones. Idempotent per (repo, number). */
   importPulls(workspaceId: string, repoId: string, pulls: PrMeta[]): Promise<void>;
   saveDiffStats(workspaceId: string, prId: string, stats: DiffStats): Promise<void>;
-  /** Replace files and commits, refresh body and diff stats. False when the PR is gone. */
+  /** Replace files and commits, refresh body and diff stats, atomically. False when the PR is gone. */
   replaceDetail(workspaceId: string, prId: string, detail: PrDetail): Promise<boolean>;
   markPolled(workspaceId: string, repoId: string, at: Date): Promise<void>;
 }

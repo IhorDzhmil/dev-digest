@@ -16,7 +16,7 @@ A failure between two statements leaves partial data. Fixed items are covered by
 `test/atomic-writes.it.test.ts`.
 
 ### Can lose or corrupt user data
-- [ ] **PR refresh**, `GET /pulls/:id` in [pulls/routes.ts](../src/modules/pulls/routes.ts#L245): deletes
+- [x] **PR refresh**, `GET /pulls/:id` in [pulls/routes.ts](../src/modules/pulls/routes.ts#L245): deletes
   files, inserts files, deletes commits, inserts commits, updates the PR. A failure leaves the PR
   without files or commits until the next successful refresh. → One repository method with a transaction.
 - [x] **`AgentsRepository.setSkills`** in [agents/repository.ts](../src/modules/agents/repository.ts#L229):
@@ -35,7 +35,7 @@ A failure between two statements leaves partial data. Fixed items are covered by
 - [x] **Starting a review**, [reviews/service.ts](../src/modules/reviews/service.ts#L120): the
   `multi_agent_runs` row and each `agent_runs` row are created one by one. A failure leaves `running`
   rows that nothing executes until the restart cleanup. → One repository method.
-- [ ] **`PUT /settings`** in [settings/routes.ts](../src/modules/settings/routes.ts#L53): saves keys one by one, so
+- [x] **`PUT /settings`** in [settings/routes.ts](../src/modules/settings/routes.ts#L53): saves keys one by one, so
   a failure applies only some of them. → One repository method with a transaction.
 
 ### Low risk: repaired by running it again

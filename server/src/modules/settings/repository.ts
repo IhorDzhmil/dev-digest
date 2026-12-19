@@ -17,14 +17,16 @@ export class DrizzleSettingsRepository implements SettingsRepository {
   }
 
   async save(workspaceId: string, userId: string, values: Record<string, unknown>): Promise<void> {
-    for (const [key, value] of Object.entries(values)) {
-      await this.db
-        .insert(t.settings)
-        .values({ workspaceId, userId, key, value })
-        .onConflictDoUpdate({
-          target: [t.settings.workspaceId, t.settings.userId, t.settings.key],
-          set: { value },
-        });
-    }
+    await this.db.transaction(async (tx) => {
+      for (const [key, value] of Object.entries(values)) {
+        await tx
+          .insert(t.settings)
+          .values({ workspaceId, userId, key, value })
+          .onConflictDoUpdate({
+            target: [t.settings.workspaceId, t.settings.userId, t.settings.key],
+            set: { value },
+          });
+      }
+    });
   }
 }

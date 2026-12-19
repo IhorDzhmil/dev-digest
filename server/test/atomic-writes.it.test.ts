@@ -6,7 +6,7 @@ import { waitForPrRuns } from './helpers/runs.js';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/platform/config.js';
 import { seed } from '../src/db/seed.js';
-import { MockGitClient, MockLLMProvider } from '../src/adapters/mocks.js';
+import { MockGitClient, MockGitHubClient, MockLLMProvider } from '../src/adapters/mocks.js';
 import { AgentsRepository } from '../src/modules/agents/repository.js';
 import * as t from '../src/db/schema.js';
 
@@ -210,5 +210,68 @@ d('atomic writes (Testcontainers pg)', () => {
       expect(await reviews()).toEqual([]);
       await app.close();
     });
+  });
+
+  describe('pulls', () => {
+    const files = (prId: string) =>
+      pg.handle.db.select().from(t.prFiles).where(eq(t.prFiles.prId, prId));
+
+    const appWithGithub = (github = new MockGitHubClient()) =>
+      buildApp({
+        config: loadConfig({ ...process.env, NODE_ENV: 'test' } as NodeJS.ProcessEnv),
+        db: pg.handle.db,
+        overrides: { github },
+      });
+
+    it('a failed refresh keeps the stored files and is reported, not served as offline', async () => {
+      const { db } = pg.handle;
+      const pr = await makePr();
+      const app = await appWithGithub();
+      const get = () => app.inject({ method: 'GET', url: `/pulls/${pr.id}` });
+      expect((await get()).statusCode).toBe(200);
+      const before = await files(pr.id);
+      expect(before).toHaveLength(1);
+
+      const res = await withFailingWrite(db, 'pr_commits', get);
+      expect(res.statusCode).toBe(500);
+      expect(await files(pr.id)).toEqual(before);
+      await app.close();
+    });
+
+    it('concurrent refreshes do not duplicate files', async () => {
+      const pr = await makePr();
+      const app = await appWithGithub();
+      await Promise.all(
+        Array.from({ length: 5 }, () => app.inject({ method: 'GET', url: `/pulls/${pr.id}` })),
+      );
+      expect(await files(pr.id)).toHaveLength(1);
+      await app.close();
+    });
+
+    it('poll stores when a new PR was opened', async () => {
+      const { db } = pg.handle;
+      const { repoId } = await makePr();
+      const app = await appWithGithub();
+      await app.inject({ method: 'POST', url: `/repos/${repoId}/poll` });
+      const rows = await db.select().from(t.pullRequests).where(eq(t.pullRequests.repoId, repoId));
+      expect(rows.find((r) => r.number === 482)!.openedAt).toEqual(new Date('2026-06-01T00:00:00Z'));
+      await app.close();
+    });
+  });
+
+  it('PUT /settings saves all keys or none', async () => {
+    const { db } = pg.handle;
+    const app = await makeApp();
+    const settings = async () => (await app.inject({ method: 'GET', url: '/settings' })).json();
+    const before = await settings();
+    const res = await withFailingWrite(
+      db,
+      'settings',
+      () => app.inject({ method: 'PUT', url: '/settings', payload: { aaa: 1, zzz: 2 } }),
+      { when: "NEW.key = 'zzz'" },
+    );
+    expect(res.statusCode).toBe(500);
+    expect(await settings()).toEqual(before);
+    await app.close();
   });
 });
