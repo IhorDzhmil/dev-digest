@@ -102,6 +102,28 @@ export interface IndexerFileFactsRow {
   crons: string[];
 }
 
+/** Import graph and the file rank computed from it. */
+export interface IndexerGraph {
+  edges: IndexerEdgeRow[];
+  ranks: IndexerFileRankRow[];
+}
+
+/** Everything a full index replaces. `graph: null` keeps the previous graph, rank and facts. */
+export interface FullIndexWrite {
+  symbols: IndexerSymbolRow[];
+  references: IndexerReferenceRow[];
+  graph: (IndexerGraph & { facts: IndexerFileFactsRow[] }) | null;
+}
+
+/** Rows of the changed files. `graph: null` keeps the previous graph and rank. */
+export interface IndexPatch {
+  files: string[];
+  symbols: IndexerSymbolRow[];
+  references: IndexerReferenceRow[];
+  facts: IndexerFileFactsRow[];
+  graph: IndexerGraph | null;
+}
+
 /** Candidate row for the repo-map renderer (symbols × file_rank). */
 export interface RepoMapCandidateRow {
   path: string;
@@ -242,47 +264,45 @@ export class RepoIntelRepository {
   // T2 indexer-pipeline writes.
   // -------------------------------------------------------------------------
 
-  /** Wipe every cached symbol + reference row for a repo (full-index reset). */
-  async deleteAllForRepo(repoId: string): Promise<void> {
-    await this.db.delete(t.symbols).where(eq(t.symbols.repoId, repoId));
-    await this.db.delete(t.references).where(eq(t.references.repoId, repoId));
+  /** Replace the whole index of a repo, all or nothing. */
+  async replaceIndex(repoId: string, index: FullIndexWrite): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await lockRepo(tx, repoId);
+      await tx.delete(t.symbols).where(eq(t.symbols.repoId, repoId));
+      await tx.delete(t.references).where(eq(t.references.repoId, repoId));
+      await insertSymbols(tx, index.symbols);
+      await insertReferences(tx, index.references);
+      if (!index.graph) return;
+      await replaceGraph(tx, repoId, index.graph);
+      // The references were just inserted with a NULL decl_file, nothing to reset.
+      await resolveReferences(tx, repoId, { reset: false });
+      await tx.delete(t.fileFacts).where(eq(t.fileFacts.repoId, repoId));
+      await insertFileFacts(tx, repoId, index.graph.facts);
+    });
   }
 
-  /**
-   * Wipe symbols whose `path` is in `paths` and references whose `fromPath`
-   * is in `paths`. Used by the incremental indexer before re-parsing a slice.
-   * Inline-empty guard keeps the no-op refresh path zero-DB.
-   */
-  async deleteForFiles(repoId: string, paths: string[]): Promise<void> {
-    if (paths.length === 0) return;
-    await this.db
-      .delete(t.symbols)
-      .where(and(eq(t.symbols.repoId, repoId), inArray(t.symbols.path, paths)));
-    await this.db
-      .delete(t.references)
-      .where(
-        and(eq(t.references.repoId, repoId), inArray(t.references.fromPath, paths)),
-      );
-  }
-
-  /** Batched insert into `symbols`. Uses the same chunk size as blast. */
-  async insertSymbols(rows: IndexerSymbolRow[]): Promise<void> {
-    if (rows.length === 0) return;
-    // Clamp the indexed `name` so a pathological multi-KB identifier can't blow
-    // the btree row-size limit and crash the indexer (see clampIndexedName).
-    const safe = rows.map((r) => ({ ...r, name: clampIndexedName(r.name) }));
-    for (let i = 0; i < safe.length; i += INSERT_CHUNK_SIZE) {
-      await this.db.insert(t.symbols).values(safe.slice(i, i + INSERT_CHUNK_SIZE));
-    }
-  }
-
-  /** Batched insert into `references`. */
-  async insertReferences(rows: IndexerReferenceRow[]): Promise<void> {
-    if (rows.length === 0) return;
-    const safe = rows.map((r) => ({ ...r, toSymbol: clampIndexedName(r.toSymbol) }));
-    for (let i = 0; i < safe.length; i += INSERT_CHUNK_SIZE) {
-      await this.db.insert(t.references).values(safe.slice(i, i + INSERT_CHUNK_SIZE));
-    }
+  /** Replace the rows of the changed files (and the graph, which is global), all or nothing. */
+  async patchIndex(repoId: string, patch: IndexPatch): Promise<void> {
+    const { files } = patch;
+    await this.db.transaction(async (tx) => {
+      await lockRepo(tx, repoId);
+      await tx
+        .delete(t.symbols)
+        .where(and(eq(t.symbols.repoId, repoId), inArray(t.symbols.path, files)));
+      await tx
+        .delete(t.references)
+        .where(and(eq(t.references.repoId, repoId), inArray(t.references.fromPath, files)));
+      await tx
+        .delete(t.fileFacts)
+        .where(and(eq(t.fileFacts.repoId, repoId), inArray(t.fileFacts.filePath, files)));
+      await insertSymbols(tx, patch.symbols);
+      await insertReferences(tx, patch.references);
+      await insertFileFacts(tx, repoId, patch.facts);
+      if (!patch.graph) return;
+      await replaceGraph(tx, repoId, patch.graph);
+      // A changed declaration can invalidate a resolution in an unchanged file.
+      await resolveReferences(tx, repoId, { reset: true });
+    });
   }
 
   /**
@@ -341,87 +361,6 @@ export class RepoIntelRepository {
       .update(t.repoIndexState)
       .set({ lastIndexedSha: sha, updatedAt: new Date() })
       .where(eq(t.repoIndexState.repoId, repoId));
-  }
-
-  // -------------------------------------------------------------------------
-  // T3 — graph / rank / repo-map / facts writes.
-  // -------------------------------------------------------------------------
-
-  /** Replace the whole import-graph for a repo (full index / incremental). */
-  async replaceEdges(repoId: string, edges: IndexerEdgeRow[]): Promise<void> {
-    await this.db.delete(t.fileEdges).where(eq(t.fileEdges.repoId, repoId));
-    if (edges.length === 0) return;
-    const rows = edges.map((e) => ({ repoId, fromFile: e.fromFile, toFile: e.toFile }));
-    for (let i = 0; i < rows.length; i += INSERT_CHUNK_SIZE) {
-      await this.db.insert(t.fileEdges).values(rows.slice(i, i + INSERT_CHUNK_SIZE));
-    }
-  }
-
-  /** Replace the whole file_rank table for a repo. */
-  async replaceFileRank(repoId: string, rows: IndexerFileRankRow[]): Promise<void> {
-    await this.db.delete(t.fileRank).where(eq(t.fileRank.repoId, repoId));
-    if (rows.length === 0) return;
-    const values = rows.map((r) => ({ repoId, ...r }));
-    for (let i = 0; i < values.length; i += INSERT_CHUNK_SIZE) {
-      await this.db.insert(t.fileRank).values(values.slice(i, i + INSERT_CHUNK_SIZE));
-    }
-  }
-
-  /** Replace per-file facts; only rows with at least one endpoint/cron persist. */
-  async replaceFileFacts(repoId: string, rows: IndexerFileFactsRow[]): Promise<void> {
-    await this.db.delete(t.fileFacts).where(eq(t.fileFacts.repoId, repoId));
-    const nonEmpty = rows.filter((r) => r.endpoints.length > 0 || r.crons.length > 0);
-    if (nonEmpty.length === 0) return;
-    const values = nonEmpty.map((r) => ({
-      repoId,
-      filePath: r.filePath,
-      endpoints: r.endpoints,
-      crons: r.crons,
-    }));
-    for (let i = 0; i < values.length; i += INSERT_CHUNK_SIZE) {
-      await this.db.insert(t.fileFacts).values(values.slice(i, i + INSERT_CHUNK_SIZE));
-    }
-  }
-
-  /**
-   * Resolve `references.decl_file` through the import graph (step 5).
-   * A reference `(from_path → to_symbol)` resolves to file `F` iff `from_path`
-   * imports `F` AND `F` exports a symbol named `to_symbol` — and ONLY when that
-   * candidate is unique. 0 or >1 candidates leave `decl_file = NULL` (which is
-   * the honest "unresolved" signal, never a nearest-name guess).
-   *
-   * `reset: true` (incremental) first clears every decl_file so a changed
-   * decl-file can't leave a stale resolution behind; full index inserts rows
-   * with NULL decl_file already, so reset is unnecessary there.
-   *
-   * Quoted `"references"` — it's a SQL reserved word. The query is fully
-   * parameterised on repoId (no injection surface).
-   */
-  async resolveReferences(repoId: string, opts: { reset: boolean }): Promise<void> {
-    if (opts.reset) {
-      await this.db.execute(
-        sql`UPDATE "references" SET decl_file = NULL WHERE repo_id = ${repoId}`,
-      );
-    }
-    await this.db.execute(sql`
-      WITH cand AS (
-        SELECT r.id AS ref_id, e.to_file AS decl
-        FROM "references" r
-        JOIN file_edges e ON e.repo_id = r.repo_id AND e.from_file = r.from_path
-        JOIN symbols s ON s.repo_id = r.repo_id AND s.path = e.to_file
-                      AND s.name = r.to_symbol AND s.exported = true
-        WHERE r.repo_id = ${repoId}
-        GROUP BY r.id, e.to_file
-      ),
-      uniq AS (
-        SELECT ref_id FROM cand GROUP BY ref_id HAVING count(*) = 1
-      )
-      UPDATE "references" r
-      SET decl_file = c.decl
-      FROM cand c
-      JOIN uniq u ON u.ref_id = c.ref_id
-      WHERE r.id = c.ref_id
-    `);
   }
 
   // -------------------------------------------------------------------------
@@ -588,31 +527,107 @@ export class RepoIntelRepository {
   async deleteRepoMapCache(repoId: string): Promise<void> {
     await this.db.delete(t.repoMapCache).where(eq(t.repoMapCache.repoId, repoId));
   }
+}
 
-  /**
-   * Patch facts for a slice of files (incremental): drop the changed files'
-   * rows, then insert the non-empty ones. Unchanged files keep their facts.
-   */
-  async patchFileFacts(
-    repoId: string,
-    files: string[],
-    rows: IndexerFileFactsRow[],
-  ): Promise<void> {
-    if (files.length > 0) {
-      await this.db
-        .delete(t.fileFacts)
-        .where(and(eq(t.fileFacts.repoId, repoId), inArray(t.fileFacts.filePath, files)));
-    }
-    const nonEmpty = rows.filter((r) => r.endpoints.length > 0 || r.crons.length > 0);
-    if (nonEmpty.length === 0) return;
-    const values = nonEmpty.map((r) => ({
-      repoId,
-      filePath: r.filePath,
-      endpoints: r.endpoints,
-      crons: r.crons,
-    }));
-    for (let i = 0; i < values.length; i += INSERT_CHUNK_SIZE) {
-      await this.db.insert(t.fileFacts).values(values.slice(i, i + INSERT_CHUNK_SIZE));
-    }
+// ---------------------------------------------------------------------------
+// Parts of an index write. Run inside the transaction of replaceIndex / patchIndex.
+// ---------------------------------------------------------------------------
+
+/**
+ * Index and refresh jobs of one repo can run at the same time; the second one waits here.
+ * NO KEY UPDATE, because a plain FOR UPDATE would also block inserts that reference the repo.
+ */
+async function lockRepo(db: Db, repoId: string): Promise<void> {
+  await db
+    .select({ id: t.repos.id })
+    .from(t.repos)
+    .where(eq(t.repos.id, repoId))
+    .for('no key update');
+}
+
+async function insertSymbols(db: Db, rows: IndexerSymbolRow[]): Promise<void> {
+  // Clamp the indexed `name` so a pathological multi-KB identifier can't blow
+  // the btree row-size limit and crash the indexer (see clampIndexedName).
+  const safe = rows.map((r) => ({ ...r, name: clampIndexedName(r.name) }));
+  for (const chunk of chunks(safe)) await db.insert(t.symbols).values(chunk);
+}
+
+async function insertReferences(db: Db, rows: IndexerReferenceRow[]): Promise<void> {
+  const safe = rows.map((r) => ({ ...r, toSymbol: clampIndexedName(r.toSymbol) }));
+  for (const chunk of chunks(safe)) await db.insert(t.references).values(chunk);
+}
+
+/** Only rows with at least one endpoint or cron are stored. */
+async function insertFileFacts(
+  db: Db,
+  repoId: string,
+  rows: IndexerFileFactsRow[],
+): Promise<void> {
+  const values = rows
+    .filter((r) => r.endpoints.length > 0 || r.crons.length > 0)
+    .map((r) => ({ repoId, ...r }));
+  for (const chunk of chunks(values)) await db.insert(t.fileFacts).values(chunk);
+}
+
+async function replaceGraph(db: Db, repoId: string, graph: IndexerGraph): Promise<void> {
+  await db.delete(t.fileEdges).where(eq(t.fileEdges.repoId, repoId));
+  const edges = graph.edges.map((e) => ({ repoId, ...e }));
+  for (const chunk of chunks(edges)) await db.insert(t.fileEdges).values(chunk);
+
+  await db.delete(t.fileRank).where(eq(t.fileRank.repoId, repoId));
+  const ranks = graph.ranks.map((r) => ({ repoId, ...r }));
+  for (const chunk of chunks(ranks)) await db.insert(t.fileRank).values(chunk);
+}
+
+/**
+ * Resolve `references.decl_file` through the import graph (step 5).
+ * A reference `(from_path → to_symbol)` resolves to file `F` iff `from_path`
+ * imports `F` AND `F` exports a symbol named `to_symbol` — and ONLY when that
+ * candidate is unique. 0 or >1 candidates leave `decl_file = NULL` (which is
+ * the honest "unresolved" signal, never a nearest-name guess).
+ *
+ * `reset: true` (incremental) first clears every decl_file so a changed
+ * decl-file can't leave a stale resolution behind; full index inserts rows
+ * with NULL decl_file already, so reset is unnecessary there.
+ *
+ * Quoted `"references"` — it's a SQL reserved word. The query is fully
+ * parameterised on repoId (no injection surface).
+ */
+async function resolveReferences(
+  db: Db,
+  repoId: string,
+  opts: { reset: boolean },
+): Promise<void> {
+  if (opts.reset) {
+    await db.execute(
+      sql`UPDATE "references" SET decl_file = NULL WHERE repo_id = ${repoId}`,
+    );
   }
+  await db.execute(sql`
+    WITH cand AS (
+      SELECT r.id AS ref_id, e.to_file AS decl
+      FROM "references" r
+      JOIN file_edges e ON e.repo_id = r.repo_id AND e.from_file = r.from_path
+      JOIN symbols s ON s.repo_id = r.repo_id AND s.path = e.to_file
+                    AND s.name = r.to_symbol AND s.exported = true
+      WHERE r.repo_id = ${repoId}
+      GROUP BY r.id, e.to_file
+    ),
+    uniq AS (
+      SELECT ref_id FROM cand GROUP BY ref_id HAVING count(*) = 1
+    )
+    UPDATE "references" r
+    SET decl_file = c.decl
+    FROM cand c
+    JOIN uniq u ON u.ref_id = c.ref_id
+    WHERE r.id = c.ref_id
+  `);
+}
+
+function chunks<T>(rows: T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < rows.length; i += INSERT_CHUNK_SIZE) {
+    out.push(rows.slice(i, i + INSERT_CHUNK_SIZE));
+  }
+  return out;
 }

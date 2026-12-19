@@ -13,7 +13,7 @@
  *       * normal slice              → delete + reparse + upsert
  *       * over-threshold diff       → delegates to full
  *
- * Full-DB persistence is covered by integration.test.ts (Docker-gated).
+ * Full-DB persistence is covered by repo-intel-atomic-index.it.test.ts.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -21,7 +21,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runFullIndex } from '../src/modules/repo-intel/pipeline/full.js';
 import { runIncremental } from '../src/modules/repo-intel/pipeline/incremental.js';
-import type { RepoIntelRepository } from '../src/modules/repo-intel/repository.js';
+import type {
+  FullIndexWrite,
+  IndexPatch,
+  IndexerReferenceRow,
+  IndexerSymbolRow,
+  RepoIntelRepository,
+} from '../src/modules/repo-intel/repository.js';
 import { INDEXER_VERSION } from '../src/modules/repo-intel/constants.js';
 import type { IndexState } from '../src/modules/repo-intel/types.js';
 import type { Container } from '../src/platform/container.js';
@@ -41,33 +47,23 @@ function makeRepoStub(opts: {
   basics: RepoBasics | null;
   initialState?: IndexState | null;
 }) {
-  const symbols: unknown[] = [];
-  const references: unknown[] = [];
+  const symbols: IndexerSymbolRow[] = [];
+  const references: IndexerReferenceRow[] = [];
   let state: IndexState | null = opts.initialState ?? null;
 
   const stub = {
     getRepoBasics: async () => opts.basics,
     tryGetIndexState: async () => state,
-    deleteAllForRepo: async () => {
-      symbols.length = 0;
-      references.length = 0;
+    replaceIndex: async (_repoId: string, index: FullIndexWrite) => {
+      symbols.splice(0, symbols.length, ...index.symbols);
+      references.splice(0, references.length, ...index.references);
     },
-    deleteForFiles: async (_repoId: string, paths: string[]) => {
-      const set = new Set(paths);
-      for (let i = symbols.length - 1; i >= 0; i--) {
-        if (set.has((symbols[i] as { path: string }).path)) symbols.splice(i, 1);
-      }
-      for (let i = references.length - 1; i >= 0; i--) {
-        if (set.has((references[i] as { fromPath: string }).fromPath)) {
-          references.splice(i, 1);
-        }
-      }
-    },
-    insertSymbols: async (rows: unknown[]) => {
-      symbols.push(...rows);
-    },
-    insertReferences: async (rows: unknown[]) => {
-      references.push(...rows);
+    patchIndex: async (_repoId: string, patch: IndexPatch) => {
+      const files = new Set(patch.files);
+      const keptSymbols = symbols.filter((s) => !files.has(s.path));
+      const keptReferences = references.filter((r) => !files.has(r.fromPath));
+      symbols.splice(0, symbols.length, ...keptSymbols, ...patch.symbols);
+      references.splice(0, references.length, ...keptReferences, ...patch.references);
     },
     upsertIndexState: async (s: {
       repoId: string;
@@ -97,12 +93,6 @@ function makeRepoStub(opts: {
     advanceSha: async (_id: string, sha: string) => {
       if (state) state = { ...state, lastIndexedSha: sha, updatedAt: new Date() };
     },
-    // T3 writes/reads — no-op/in-memory; persistence is covered by integration.
-    replaceEdges: async () => {},
-    replaceFileRank: async () => {},
-    replaceFileFacts: async () => {},
-    patchFileFacts: async () => {},
-    resolveReferences: async () => {},
     getRepoMapCandidates: async () => [],
     deleteRepoMapCache: async () => {},
     putRepoMapCache: async () => {},

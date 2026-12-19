@@ -7,7 +7,7 @@
  *   3. `git diff --name-only base..head` ∩ SUPPORTED_EXT
  *        - 0 files → bump lastIndexedSha, exit (code didn't move in a parsed ext).
  *        - >INCREMENTAL_FULL_THRESHOLD → delegate to runFullIndex (cheaper than the slice).
- *      Else: delete the slice's rows + reparse + persist.
+ *      Else: reparse the slice, replace its rows in one transaction.
  *
  * [T3] After the slice reparse, the graph + rank are rebuilt over the full
  * file set and `decl_file` is re-resolved; the per-commit repo-map cache is
@@ -28,8 +28,8 @@ import {
   SUPPORTED_EXT,
 } from '../constants.js';
 import type {
-  IndexerEdgeRow,
   IndexerFileFactsRow,
+  IndexerGraph,
   IndexerReferenceRow,
   IndexerSymbolRow,
   RepoIntelRepository,
@@ -135,7 +135,7 @@ export async function runIncremental(
     return runFullIndex(container, repository, payload);
   }
 
-  // (5) Slice path: delete then reparse the changed files.
+  // (5) Slice path: reparse the changed files.
   const symbolsBuf: IndexerSymbolRow[] = [];
   const refsBuf: IndexerReferenceRow[] = [];
   const factsBuf: IndexerFileFactsRow[] = [];
@@ -204,28 +204,34 @@ export async function runIncremental(
     }
   }
 
-  await repository.deleteForFiles(repoId, changed);
-  await repository.insertSymbols(symbolsBuf);
-  await repository.insertReferences(refsBuf);
-  await repository.patchFileFacts(repoId, changed, factsBuf);
-
-  // --- T3: rebuild graph + rank, re-resolve, invalidate the repo-map -----
+  // --- T3: rebuild graph + rank ------------------------------------------
   // The symbol reparse above is sliced, but the graph + rank are global, so we
   // rebuild them over the full file set (cheap vs. the avoided whole-tree AST
   // parse). A future optimization could patch only the changed files' edges;
   // v1 favours simple correctness.
   let graphFailed: string | undefined;
-  let edgeRows: IndexerEdgeRow[] = [];
+  let graph: IndexerGraph | null = null;
   try {
     const allFiles = (await walkClone(repo.clonePath)).files;
-    const edges = await container.depgraph.buildEdges(repo.clonePath, allFiles);
-    edgeRows = edges.map((e) => ({ fromFile: e.from, toFile: e.to }));
-    await repository.replaceEdges(repoId, edgeRows);
-    // reset: a changed decl-file can invalidate a prior resolution.
-    await repository.resolveReferences(repoId, { reset: true });
-    const rankRows = computeFileRank(allFiles, edgeRows);
-    await repository.replaceFileRank(repoId, rankRows);
-    // The repo-map is keyed per commit_sha → prior entries are now stale.
+    const built = await container.depgraph.buildEdges(repo.clonePath, allFiles);
+    const edges = built.map((e) => ({ fromFile: e.from, toFile: e.to }));
+    graph = { edges, ranks: computeFileRank(allFiles, edges) };
+  } catch (err) {
+    graphFailed = asMessage(err);
+  }
+
+  // One transaction: readers see the old index or the new one, never a mix.
+  // A database failure is not caught: the job fails and JobRunner retries it.
+  await repository.patchIndex(repoId, {
+    files: changed,
+    symbols: symbolsBuf,
+    references: refsBuf,
+    facts: factsBuf,
+    graph,
+  });
+
+  // The repo-map is keyed per commit_sha → prior entries are now stale.
+  if (graph) {
     const candidates = await repository.getRepoMapCandidates(repoId);
     const map = renderRepoMap(candidates, container.tokenizer, DEFAULT_REPO_MAP_TOKEN_BUDGET);
     await repository.deleteRepoMapCache(repoId);
@@ -236,8 +242,6 @@ export async function runIncremental(
       map.text,
       map.tokens,
     );
-  } catch (err) {
-    graphFailed = asMessage(err);
   }
 
   // Keep 'full' only if the prior index was full AND this slice stayed clean.
@@ -249,7 +253,7 @@ export async function runIncremental(
     changedFiles: changed.length,
     symbolsWritten: symbolsBuf.length,
     referencesWritten: refsBuf.length,
-    edgesWritten: edgeRows.length,
+    edgesWritten: graph?.edges.length ?? 0,
     hotnessAvailable: false,
     ...(graphFailed ? { graphFailed } : {}),
     parseDegraded,
