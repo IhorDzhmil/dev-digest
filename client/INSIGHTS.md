@@ -34,6 +34,11 @@ _None yet._
 **Lesson:** it is not just `border` versus `borderLeft`. `borderColor` and `borderWidth` are four-side shorthands, and so are `padding`, `margin` and `borderRadius`. Changing one of them while a per-side property is also set triggers the warning and can mis-style the element.
 **Do:** in `styles.ts` objects that need one side to differ, write all four sides explicitly (`borderTopColor`, `borderRightColor`, …) and never use the shorthand.
 
+### 2026-12-18 — TanStack Query 5.108: `refetch()` ignores `enabled: false` and requests `/pulls/null`
+**Evidence:** `client/src/lib/hooks/core.ts:118` (`usePullDetail`, `enabled: prId != null`) · `client/src/app/repos/[repoId]/pulls/[number]/page.tsx:61` (`retry`) · a Retry click after a failed `GET /repos/:id/pulls` sent `GET /pulls/null`
+**Lesson:** `enabled` only stops automatic fetching; a manual `refetch()` still runs `queryFn` with the missing id. In a chain of dependent queries the second one also reports `isError: false` when the first one failed, so the real error is hidden.
+**Do:** when query B depends on an id from query A, take `error` and `refetch` from A while the id is missing, as `retry` in the PR detail page does.
+
 ## Recurring Errors & Fixes
 <!-- Error message → root cause → exact fix. -->
 _None yet._

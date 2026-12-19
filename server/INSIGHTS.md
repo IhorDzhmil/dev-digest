@@ -58,6 +58,11 @@ promote it to AGENTS.md (Gotchas). Written by the `engineering-insights` skill
 **Lesson:** `pr_files` and `pr_commits` have no unique key. Under READ COMMITTED two overlapping replacements do not see each other's uncommitted inserts, so both sets of rows can survive even when each runs in its own transaction.
 **Do:** Start the transaction with `select … .for('update')` on the parent row, as `replaceDetail` does, or add a unique key and upsert.
 
+### 2026-12-19 — Two source files contain a raw NUL byte, so git and grep treat them as binary
+**Evidence:** `server/src/adapters/depgraph/index.ts:93` (`key`) · `server/src/modules/repo-intel/pipeline/repo-map.ts:63` (`key`) · `git diff --numstat <base> -- <file>` → `-	-`
+**Lesson:** Both use a literal NUL character as a separator inside a template string. `git diff` then shows only "Binary files differ" and a plain search reports "binary file matches", so changes in these files are easily missed in a review.
+**Do:** Read them with `git diff --text` and `grep -a`. In new code write the escape `\0` instead of the raw character: the string is the same and the file stays text.
+
 ## Recurring Errors & Fixes
 <!-- Error message → root cause → exact fix. -->
 _None yet._
@@ -73,4 +78,4 @@ reviewer-core already returned `costUsd`, and now the server stores it: migratio
 
 ## Open Questions
 <!-- - [ ] YYYY-MM-DD — question (evidence: ...) -->
-_None yet._
+- [ ] 2026-12-19 — Can a finished run get a wrong status? From reading the code, not reproduced: `completeAgentRun` updates by id without checking the current status, so a cancel that arrives after the last `checkCancelled` can be overwritten with `done`; and if `saveRunTrace` fails after `saveCompletedReview` has committed, the `catch` marks the run `failed` with 0 findings although the review is saved. (evidence: `server/src/modules/reviews/repository/run.repo.ts:197` (`completeAgentRun`), `server/src/modules/reviews/run-executor.ts:295` (`saveRunTrace`))
