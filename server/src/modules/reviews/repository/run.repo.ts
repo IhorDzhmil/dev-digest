@@ -2,6 +2,7 @@ import { and, desc, eq, notExists, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.js';
 import * as t from '../../../db/schema.js';
 import type { RunSummary, RunTrace } from '@devdigest/shared';
+import type { ActiveRun, RunCompletion } from '../ports.js';
 
 // ---- in-flight / history --------------------------------------------------
 
@@ -11,7 +12,7 @@ export async function activeRunsForPull(
   db: Db,
   workspaceId: string,
   prId: string,
-): Promise<{ run_id: string; agent_id: string | null; agent_name: string | null; ran_at: string | null }[]> {
+): Promise<ActiveRun[]> {
   const rows = await db
     .select({
       id: t.agentRuns.id,
@@ -173,28 +174,6 @@ export async function startReviewRuns(
     }
     return runIds;
   });
-}
-
-/** Final state of a run, written once when it ends. */
-export interface RunCompletion {
-  status: 'done' | 'failed' | 'cancelled';
-  durationMs: number;
-  tokensIn: number;
-  tokensOut: number;
-  findingsCount: number;
-  grounding: string;
-  /** Review score (0-100); null on failed/cancelled runs. */
-  score?: number | null;
-  /** Findings that tripped the agent's gate; 0 on failed/cancelled runs. */
-  blockers?: number | null;
-  /** Failure reason (status='failed') / cancellation note. Null clears it. */
-  error?: string | null;
-  /** Total LLM cost in USD; null when unknown (failed/cancelled runs). */
-  costUsd?: number | null;
-  /** Kept findings per severity; null on failed/cancelled runs. */
-  criticalCount?: number | null;
-  warningCount?: number | null;
-  suggestionCount?: number | null;
 }
 
 export async function completeAgentRun(

@@ -28,13 +28,13 @@ stateDiagram-v2
   `RunLogger` fans the events out into **every** queued run's buffer. A pre-work
   failure fails *all* runs (`failAll`).
 - **Per agent (`runOneAgent`), sequential, failures isolated:**
-  1. `container.llm(agent.provider)` (throws if the key is missing → run `failed`)
-  2. If `agent.repoIntel !== false`: callers digest, repo map, rank note (all best-effort;
+  1. `deps.llm(agent.provider)` (throws if the key is missing → run `failed`)
+  2. If `agent.repo_intel !== false`: callers digest, repo map, rank note (all best-effort;
      enrichment errors become info lines, never a failed run)
   3. `reviewPullRequest(...)` from reviewer-core with `checkCancelled` and `onEvent`
   4. `saveCompletedReview` — one transaction: `reviews` + grounded `findings`, the reviewed SHA on the PR
   5. …and the final run state (`done`, tokens, grounding, score, blockers) where
-     `blockers = countBlockers(findings, agent.ciFailOn)` (deterministic, not the model verdict)
+     `blockers = countBlockers(findings, agent.ci_fail_on)` (deterministic, not the model verdict)
   6. `saveRunTrace` — ONE `RunTrace` JSON doc (config, stats, prompt assembly, raw output, log)
   7. `runBus.complete(runId)`
 

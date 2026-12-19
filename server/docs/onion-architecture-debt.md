@@ -39,7 +39,7 @@ A failure between two statements leaves partial data. Fixed items are covered by
   a failure applies only some of them. → One repository method with a transaction.
 
 ### Low risk: repaired by running it again
-- [ ] **`POST /repos/:id/poll`** in [polling/routes.ts](../src/modules/polling/routes.ts#L32): idempotent upserts,
+- [ ] **`POST /repos/:id/poll`**, `importPulls` in [pulls/repository.ts](../src/modules/pulls/repository.ts): idempotent upserts,
   and `last_polled_at` is written last.
 - [ ] **Index writes** in [repo-intel/repository.ts](../src/modules/repo-intel/repository.ts#L246):
   `deleteAllForRepo`, `deleteForFiles`, `replaceEdges`, `replaceFileRank`, `replaceFileFacts`,
@@ -62,11 +62,11 @@ Each item lists what the file should stop importing. The target is a `deps` obje
 `container.ts`.
 
 **reviews**
-- [ ] [service.ts](../src/modules/reviews/service.ts): `Container`, `ReviewRepository`, row types from `db/rows`
-- [ ] [run-executor.ts](../src/modules/reviews/run-executor.ts): `Container`, `ReviewRepository`, `db/schema`, `db/rows`
-- [ ] [diff-loader.ts](../src/modules/reviews/diff-loader.ts): `Container`, `ReviewRepository`, `db/schema`, and
+- [x] [service.ts](../src/modules/reviews/service.ts): `Container`, `ReviewRepository`, row types from `db/rows`
+- [x] [run-executor.ts](../src/modules/reviews/run-executor.ts): `Container`, `ReviewRepository`, `db/schema`, `db/rows`
+- [x] [diff-loader.ts](../src/modules/reviews/diff-loader.ts): `Container`, `ReviewRepository`, `db/schema`, and
   `adapters/git/diff-parser` (a pure function: move it inward)
-- [ ] [findings.ts](../src/modules/reviews/findings.ts), [helpers.ts](../src/modules/reviews/helpers.ts): types from
+- [x] [findings.ts](../src/modules/reviews/findings.ts), [helpers.ts](../src/modules/reviews/helpers.ts): types from
   `repository.ts`
 
 **repo-intel**
@@ -79,13 +79,13 @@ Each item lists what the file should stop importing. The target is a `deps` obje
 - [x] `index.ts`: re-exported the repository to other modules; removed, nobody used it
 
 **repos**
-- [ ] [service.ts](../src/modules/repos/service.ts): `Container`, the repository, and `repo-intel/constants` (import
+- [x] [service.ts](../src/modules/repos/service.ts): `Container`, the repository, and `repo-intel/constants` (import
   from another module)
-- [ ] [helpers.ts](../src/modules/repos/helpers.ts): `db/schema`, only for a row type
+- [x] [helpers.ts](../src/modules/repos/helpers.ts): `db/schema`, only for a row type
 
 **agents**
-- [ ] [service.ts](../src/modules/agents/service.ts): `Container`, the repository
-- [ ] [helpers.ts](../src/modules/agents/helpers.ts): types from `repository.ts`
+- [x] [service.ts](../src/modules/agents/service.ts): `Container`, the repository
+- [x] [helpers.ts](../src/modules/agents/helpers.ts): types from `repository.ts`
 
 **settings**
 - [x] [feature-models.ts](../src/modules/settings/feature-models.ts): `Container`, and SQL through `container.db`
@@ -95,3 +95,9 @@ Each item lists what the file should stop importing. The target is a `deps` obje
 - [x] [adapters/astgrep](../src/adapters/astgrep/index.ts) and
   [adapters/depgraph](../src/adapters/depgraph/index.ts) import `repo-intel/constants`. → Pass the values
   as arguments, or move them inward.
+
+## 5. Workspace scoping
+
+- [ ] `POST /runs/:id/cancel`, `GET /runs/:id/trace` and `GET /runs/:id/events` in
+  [reviews/routes.ts](../src/modules/reviews/routes.ts) resolve the context but never check that the run
+  belongs to the workspace. Harmless while there is one local workspace. → Pass `workspaceId` to the service.

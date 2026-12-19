@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../../db/client.js';
 import * as t from '../../../db/schema.js';
 import type { Intent } from '@devdigest/shared';
-import type { PullRow } from '../../../db/rows.js';
+import type { ReviewPull, ReviewRepoRef } from '../ports.js';
 
 // ---- PR lookup (workspace-scoped) -----------------------------------------
 
@@ -10,9 +10,18 @@ export async function getPull(
   db: Db,
   workspaceId: string,
   prId: string,
-): Promise<PullRow | undefined> {
+): Promise<ReviewPull | undefined> {
   const [row] = await db
-    .select()
+    .select({
+      id: t.pullRequests.id,
+      repoId: t.pullRequests.repoId,
+      number: t.pullRequests.number,
+      title: t.pullRequests.title,
+      author: t.pullRequests.author,
+      base: t.pullRequests.base,
+      headSha: t.pullRequests.headSha,
+      body: t.pullRequests.body,
+    })
     .from(t.pullRequests)
     .where(and(eq(t.pullRequests.workspaceId, workspaceId), eq(t.pullRequests.id, prId)));
   return row;
@@ -20,17 +29,24 @@ export async function getPull(
 
 export async function getRepo(
   db: Db,
+  workspaceId: string,
   repoId: string,
-): Promise<typeof t.repos.$inferSelect | undefined> {
-  const [row] = await db.select().from(t.repos).where(eq(t.repos.id, repoId));
+): Promise<ReviewRepoRef | undefined> {
+  const [row] = await db
+    .select({ owner: t.repos.owner, name: t.repos.name })
+    .from(t.repos)
+    .where(and(eq(t.repos.workspaceId, workspaceId), eq(t.repos.id, repoId)));
   return row;
 }
 
-export async function getPrFiles(
+export async function getPatches(
   db: Db,
   prId: string,
-): Promise<(typeof t.prFiles.$inferSelect)[]> {
-  return db.select().from(t.prFiles).where(eq(t.prFiles.prId, prId));
+): Promise<{ path: string; patch: string | null }[]> {
+  return db
+    .select({ path: t.prFiles.path, patch: t.prFiles.patch })
+    .from(t.prFiles)
+    .where(eq(t.prFiles.prId, prId));
 }
 
 /**

@@ -4,8 +4,7 @@
  */
 
 // --- Job kinds (registered on JobRunner; enqueued from repos/service.ts) ----
-export const INDEX_JOB_KIND = 'repo-intel-index';
-export const REFRESH_JOB_KIND = 'repo-intel-refresh';
+export { INDEX_JOB_KIND, REFRESH_JOB_KIND } from '../_shared/jobs.js';
 /** Manual "re-analyze": fetch latest from origin + incremental reindex. */
 export const RESYNC_JOB_KIND = 'repo-intel-resync';
 

@@ -34,7 +34,7 @@ a route reaches the database only through a service.
 
 **A route takes only services from the container, never adapters or repositories.** The container
 hides the import, not the dependency: `container.github()`, `container.llm()`, `container.git`,
-`container.secrets` or `container.reviewRepo` in `routes.ts` is the same violation as importing the
+`container.secrets` or `container.agentsRepo` in `routes.ts` is the same violation as importing the
 adapter or repository. Call `container.<name>Service` and let the service use the port.
 Two things are not adapters and stay allowed: the `container.repoIntel` facade, and
 `container.runBus` for streaming SSE. `getContext()` handles auth.
@@ -154,8 +154,7 @@ modules/<name>/
 ```
 
 A repository interface is required in new modules, even for CRUD.
-Then follow `server/docs/adding-a-module.md` for registration, migrations and contracts. Where it
-says to construct the service with the `Container`, pass explicit ports instead.
+Then follow `server/docs/adding-a-module.md` for registration, migrations and contracts.
 
 ## Existing code
 

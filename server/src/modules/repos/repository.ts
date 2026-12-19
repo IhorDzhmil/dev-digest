@@ -1,47 +1,45 @@
 import { and, eq } from 'drizzle-orm';
+import type { Repo } from '@devdigest/shared';
 import type { Db } from '../../db/client.js';
 import * as t from '../../db/schema.js';
+import type { InsertRepo, RepoRepository } from './ports.js';
 
 /**
  * F1 — repos data-access layer. The ONLY place that touches the `repos`
  * table. Every query is scoped by `workspaceId` (tenancy guard).
  */
 
-export type RepoRow = typeof t.repos.$inferSelect;
+type RepoRow = typeof t.repos.$inferSelect;
 
-export interface InsertRepo {
-  workspaceId: string;
-  owner: string;
-  name: string;
-  fullName: string;
-  createdBy: string;
-}
-
-export class RepoRepository {
+export class DrizzleRepoRepository implements RepoRepository {
   constructor(private db: Db) {}
 
   /** Find a repo in a workspace by its `owner/name` full name (dedupe on add). */
-  async findByFullName(workspaceId: string, fullName: string): Promise<RepoRow | undefined> {
+  async findByFullName(workspaceId: string, fullName: string): Promise<Repo | undefined> {
     const [row] = await this.db
       .select()
       .from(t.repos)
       .where(and(eq(t.repos.workspaceId, workspaceId), eq(t.repos.fullName, fullName)));
-    return row;
+    return row && toRepo(row);
   }
 
-  async list(workspaceId: string): Promise<RepoRow[]> {
-    return this.db.select().from(t.repos).where(eq(t.repos.workspaceId, workspaceId));
+  async list(workspaceId: string): Promise<Repo[]> {
+    const rows = await this.db
+      .select()
+      .from(t.repos)
+      .where(eq(t.repos.workspaceId, workspaceId));
+    return rows.map(toRepo);
   }
 
-  async getById(workspaceId: string, id: string): Promise<RepoRow | undefined> {
+  async getById(workspaceId: string, id: string): Promise<Repo | undefined> {
     const [row] = await this.db
       .select()
       .from(t.repos)
       .where(and(eq(t.repos.workspaceId, workspaceId), eq(t.repos.id, id)));
-    return row;
+    return row && toRepo(row);
   }
 
-  async insert(values: InsertRepo): Promise<RepoRow> {
+  async insert(values: InsertRepo): Promise<Repo> {
     const [row] = await this.db
       .insert(t.repos)
       .values({
@@ -52,7 +50,7 @@ export class RepoRepository {
         createdBy: values.createdBy,
       })
       .returning();
-    return row!;
+    return toRepo(row!);
   }
 
   /**
@@ -84,4 +82,19 @@ export class RepoRepository {
       .returning({ id: t.repos.id });
     return deleted.length > 0;
   }
+}
+
+/** Map a persisted repo row to the `Repo` contract. */
+function toRepo(row: RepoRow): Repo {
+  return {
+    id: row.id,
+    workspace_id: row.workspaceId,
+    owner: row.owner,
+    name: row.name,
+    full_name: row.fullName,
+    default_branch: row.defaultBranch,
+    clone_path: row.clonePath,
+    last_polled_at: row.lastPolledAt?.toISOString() ?? null,
+    created_by: row.createdBy,
+  };
 }

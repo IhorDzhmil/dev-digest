@@ -1,5 +1,3 @@
-import { type Repo } from '@devdigest/shared';
-import * as t from '../../db/schema.js';
 import { AppError } from '../../platform/errors.js';
 import {
   GITHUB_HOST,
@@ -103,19 +101,4 @@ export function parseRepoUrl(url: string): ParsedRepoUrl {
 /** The one URL shape we ever clone or fetch from. */
 export function canonicalCloneUrl(owner: string, name: string): string {
   return `https://${GITHUB_HOST}/${owner}/${name}.git`;
-}
-
-/** Map a persisted repo row to the API `Repo` DTO. */
-export function toRepoDto(row: typeof t.repos.$inferSelect): Repo {
-  return {
-    id: row.id,
-    workspace_id: row.workspaceId,
-    owner: row.owner,
-    name: row.name,
-    full_name: row.fullName,
-    default_branch: row.defaultBranch,
-    clone_path: row.clonePath,
-    last_polled_at: row.lastPolledAt?.toISOString() ?? null,
-    created_by: row.createdBy,
-  };
 }

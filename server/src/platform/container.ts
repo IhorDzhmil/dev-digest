@@ -23,8 +23,12 @@ import { OpenRouterProvider } from '@devdigest/reviewer-core';
 import { estimateCost } from '../adapters/llm/pricing.js';
 import { PriceBook } from './price-book.js';
 import { ConfigError } from './errors.js';
-import { AgentsRepository } from '../modules/agents/repository.js';
-import { ReviewRepository } from '../modules/reviews/repository.js';
+import { DrizzleAgentsRepository } from '../modules/agents/repository.js';
+import { AgentsService } from '../modules/agents/service.js';
+import { DrizzleRepoRepository } from '../modules/repos/repository.js';
+import { RepoService } from '../modules/repos/service.js';
+import { DrizzleReviewRepository } from '../modules/reviews/repository.js';
+import { ReviewService } from '../modules/reviews/service.js';
 import { DrizzlePullsRepository } from '../modules/pulls/repository.js';
 import { PullsService } from '../modules/pulls/service.js';
 import { DrizzleSettingsRepository } from '../modules/settings/repository.js';
@@ -73,18 +77,18 @@ export class Container {
   private _embedder?: Embedder;
   private llmCache = new Map<string, LLMProvider>();
 
-  // Shared repositories for cross-cutting entities (agents, reviews/pulls,
-  // runs). Constructed here, in the composition root, so consuming modules use
-  // `container.agentsRepo` instead of reaching into another module's folder.
-  private _agentsRepo?: AgentsRepository;
-  private _reviewRepo?: ReviewRepository;
+  // Shared repository: agents are managed by one module and run by another.
+  private _agentsRepo?: DrizzleAgentsRepository;
   private _repoIntel?: RepoIntel;
   private _depgraph?: DepGraph;
   private _tokenizer?: Tokenizer;
   private _priceBook?: PriceBook;
 
   // Use cases, one service per module. Routes call these.
+  private _agentsService?: AgentsService;
   private _pullsService?: PullsService;
+  private _repoService?: RepoService;
+  private _reviewService?: ReviewService;
   private _settingsService?: SettingsService;
   private _workspaceService?: WorkspaceService;
 
@@ -105,12 +109,34 @@ export class Container {
     return this._git;
   }
 
-  get agentsRepo(): AgentsRepository {
-    return (this._agentsRepo ??= new AgentsRepository(this.db));
+  get agentsRepo(): DrizzleAgentsRepository {
+    return (this._agentsRepo ??= new DrizzleAgentsRepository(this.db));
   }
 
-  get reviewRepo(): ReviewRepository {
-    return (this._reviewRepo ??= new ReviewRepository(this.db));
+  get agentsService(): AgentsService {
+    return (this._agentsService ??= new AgentsService({
+      agents: this.agentsRepo,
+      llm: (provider) => this.llm(provider),
+    }));
+  }
+
+  get repoService(): RepoService {
+    return (this._repoService ??= new RepoService({
+      repos: new DrizzleRepoRepository(this.db),
+      git: this.git,
+      jobs: this.jobs,
+    }));
+  }
+
+  get reviewService(): ReviewService {
+    return (this._reviewService ??= new ReviewService({
+      reviews: new DrizzleReviewRepository(this.db),
+      agents: this.agentsRepo,
+      git: this.git,
+      llm: (provider) => this.llm(provider),
+      repoIntel: this.repoIntel,
+      runBus: this.runBus,
+    }));
   }
 
   get pullsService(): PullsService {

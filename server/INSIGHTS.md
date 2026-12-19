@@ -20,6 +20,11 @@ promote it to AGENTS.md (Gotchas). Written by the `engineering-insights` skill
 **Lesson:** `runMigrations` (drizzle `migrate()`) always applies the whole migrations folder, so `startPg()` can't seed "legacy" rows before a new migration runs. `migrateUpTo(url, tag)` copies the migrations to a tmp dir with `meta/_journal.json` truncated at `tag`. A later full `runMigrations(url)` then applies only the remaining migrations.
 **Do:** For a migration that alters an existing table: `migrateUpTo(url, '<previous tag>')` → insert old-shape rows → `runMigrations(url)` → assert the data survived. Reuse the helper and never edit the real journal.
 
+### 2026-12-18 — Testing that a multi-step write is atomic: make one table fail with a trigger
+**Evidence:** `server/test/helpers/failing-write.ts:9 (withFailingWrite)` · `cd server && pnpm exec vitest run atomic-writes`
+**Lesson:** Most mid-sequence failures cannot be provoked through the API, because valid input passes every step. A temporary Postgres trigger that raises on INSERT/DELETE of one table breaks the real code at exactly that step, without mocking Drizzle.
+**Do:** Wrap the call in `withFailingWrite(db, '<later table>', work, { op, when })` and assert that the earlier tables are unchanged. Run it once against the non-transactional code to see it fail.
+
 ## What Doesn't Work
 <!-- Dead ends and antipatterns. Most often skipped, most valuable. -->
 
@@ -42,6 +47,16 @@ promote it to AGENTS.md (Gotchas). Written by the `engineering-insights` skill
 **Evidence:** `server/src/modules/pulls/routes.ts:159` (`critical: sql\`sum(...)\``), `:162` (`array_agg(...) filter (where ... is not null)`), `:176` (`Number(row.critical ?? 0)`)
 **Lesson:** Postgres `sum(integer)` returns `bigint`, and postgres-js gives it back as a **string**. The `sql<number>` generic does not convert it. `sum(double precision)` comes back as a number, which is why `cost_usd` "just works". When a LEFT JOIN matches no rows, `array_agg(col)` returns `[null]`, not `NULL`.
 **Do:** wrap integer sums and counts from raw `sql` in `Number(...)`, typed as `sql<string | number | null>`. Write `array_agg(x) filter (where x is not null)` and treat an empty result as `null`.
+
+### 2026-12-18 — Postgres `now()` is frozen inside a transaction, so `defaultNow()` gives every row the same time
+**Evidence:** `server/src/modules/reviews/repository/run.repo.ts:170 (startReviewRuns)`
+**Lesson:** `defaultNow()` is `now()`, the transaction start time. Moving several inserts into one `db.transaction` makes their timestamps equal, and any `ORDER BY` on that column (run history sorts by `ran_at`) loses its order without an error.
+**Do:** When rows inserted in one transaction are later sorted by a timestamp, set it explicitly: ``ranAt: sql`clock_timestamp()` ``.
+
+### 2026-12-18 — Delete-then-insert needs a parent row lock, not only a transaction
+**Evidence:** `server/src/modules/pulls/repository.ts:233 (replaceDetail)` · `server/test/atomic-writes.it.test.ts:241` (5 parallel `GET /pulls/:id` stored the file twice before the fix)
+**Lesson:** `pr_files` and `pr_commits` have no unique key. Under READ COMMITTED two overlapping replacements do not see each other's uncommitted inserts, so both sets of rows can survive even when each runs in its own transaction.
+**Do:** Start the transaction with `select … .for('update')` on the parent row, as `replaceDetail` does, or add a unique key and upsert.
 
 ## Recurring Errors & Fixes
 <!-- Error message → root cause → exact fix. -->

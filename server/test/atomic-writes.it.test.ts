@@ -7,7 +7,7 @@ import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/platform/config.js';
 import { seed } from '../src/db/seed.js';
 import { MockGitClient, MockGitHubClient, MockLLMProvider } from '../src/adapters/mocks.js';
-import { AgentsRepository } from '../src/modules/agents/repository.js';
+import { DrizzleAgentsRepository } from '../src/modules/agents/repository.js';
 import * as t from '../src/db/schema.js';
 
 const hasDocker = await dockerAvailable();
@@ -101,7 +101,7 @@ d('atomic writes (Testcontainers pg)', () => {
   describe('agents', () => {
     it('setSkills keeps the old links when the new set cannot be saved', async () => {
       const { db } = pg.handle;
-      const repo = new AgentsRepository(db);
+      const repo = new DrizzleAgentsRepository(db);
       const agent = await repo.insert(agentValues());
       const [skill] = await db
         .insert(t.skills)
@@ -112,21 +112,21 @@ d('atomic writes (Testcontainers pg)', () => {
       // A duplicate id violates the primary key after the old links were deleted.
       await expect(repo.setSkills(agent.id, [skill!.id, skill!.id])).rejects.toThrow();
 
-      expect(await repo.skillIdsForAgent(agent.id)).toEqual([skill!.id]);
+      expect((await repo.skillLinks(agent.id)).map((l) => l.skill_id)).toEqual([skill!.id]);
     });
 
     it('insert does not leave an agent without its version snapshot', async () => {
       const { db } = pg.handle;
       const values = agentValues();
       await withFailingWrite(db, 'agent_versions', async () => {
-        await expect(new AgentsRepository(db).insert(values)).rejects.toThrow();
+        await expect(new DrizzleAgentsRepository(db).insert(values)).rejects.toThrow();
       });
       expect(await db.select().from(t.agents).where(eq(t.agents.name, values.name))).toEqual([]);
     });
 
     it('update does not bump the version when the snapshot fails', async () => {
       const { db } = pg.handle;
-      const repo = new AgentsRepository(db);
+      const repo = new DrizzleAgentsRepository(db);
       const agent = await repo.insert(agentValues());
       await withFailingWrite(db, 'agent_versions', async () => {
         await expect(repo.update(workspaceId, agent.id, { model: 'new' })).rejects.toThrow();
@@ -135,7 +135,7 @@ d('atomic writes (Testcontainers pg)', () => {
     });
 
     it('concurrent updates get different versions, each with a snapshot', async () => {
-      const repo = new AgentsRepository(pg.handle.db);
+      const repo = new DrizzleAgentsRepository(pg.handle.db);
       const agent = await repo.insert(agentValues());
       await Promise.all(
         ['m1', 'm2', 'm3'].map((model) => repo.update(workspaceId, agent.id, { model })),
@@ -148,7 +148,7 @@ d('atomic writes (Testcontainers pg)', () => {
   describe('reviews', () => {
     it('a failed findings insert leaves no review and does not mark the PR reviewed', async () => {
       const { db } = pg.handle;
-      const agent = await new AgentsRepository(db).insert(agentValues());
+      const agent = await new DrizzleAgentsRepository(db).insert(agentValues());
       const pr = await makePr();
       const app = await makeApp();
       await withFailingWrite(db, 'findings', async () => {
@@ -170,7 +170,7 @@ d('atomic writes (Testcontainers pg)', () => {
 
     it('a run that cannot be created leaves no empty batch behind', async () => {
       const { db } = pg.handle;
-      const agent = await new AgentsRepository(db).insert(agentValues());
+      const agent = await new DrizzleAgentsRepository(db).insert(agentValues());
       const pr = await makePr();
       const app = await makeApp();
       const res = await withFailingWrite(db, 'agent_runs', () =>
@@ -189,7 +189,7 @@ d('atomic writes (Testcontainers pg)', () => {
 
     it('deleting a run keeps its review when the batch cannot be removed', async () => {
       const { db } = pg.handle;
-      const agent = await new AgentsRepository(db).insert(agentValues());
+      const agent = await new DrizzleAgentsRepository(db).insert(agentValues());
       const pr = await makePr();
       const app = await makeApp();
       await app.inject({
