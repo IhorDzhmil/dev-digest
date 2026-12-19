@@ -25,6 +25,12 @@ import { PriceBook } from './price-book.js';
 import { ConfigError } from './errors.js';
 import { AgentsRepository } from '../modules/agents/repository.js';
 import { ReviewRepository } from '../modules/reviews/repository.js';
+import { DrizzlePullsRepository } from '../modules/pulls/repository.js';
+import { PullsService } from '../modules/pulls/service.js';
+import { DrizzleSettingsRepository } from '../modules/settings/repository.js';
+import { SettingsService } from '../modules/settings/service.js';
+import { DrizzleWorkspaceRepository } from '../modules/workspace/repository.js';
+import { WorkspaceService } from '../modules/workspace/service.js';
 import type { RepoIntel } from '../modules/repo-intel/types.js';
 import { RepoIntelService } from '../modules/repo-intel/service.js';
 import { type DepGraph, DepCruiseGraph } from '../adapters/depgraph/index.js';
@@ -77,6 +83,11 @@ export class Container {
   private _tokenizer?: Tokenizer;
   private _priceBook?: PriceBook;
 
+  // Use cases, one service per module. Routes call these.
+  private _pullsService?: PullsService;
+  private _settingsService?: SettingsService;
+  private _workspaceService?: WorkspaceService;
+
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
     this.db = db;
@@ -100,6 +111,31 @@ export class Container {
 
   get reviewRepo(): ReviewRepository {
     return (this._reviewRepo ??= new ReviewRepository(this.db));
+  }
+
+  get pullsService(): PullsService {
+    return (this._pullsService ??= new PullsService({
+      pulls: new DrizzlePullsRepository(this.db),
+      github: () => this.github(),
+      now: () => new Date(),
+    }));
+  }
+
+  get settingsService(): SettingsService {
+    return (this._settingsService ??= new SettingsService({
+      repository: new DrizzleSettingsRepository(this.db),
+      secrets: this.secrets,
+      github: async (key) => (key ? this.githubWithToken(key) : this.github()),
+      llm: (provider, key) => (key ? this.llmWithKey(provider, key) : this.llm(provider)),
+      onSecretsChanged: () => this.invalidateSecretCaches(),
+    }));
+  }
+
+  get workspaceService(): WorkspaceService {
+    return (this._workspaceService ??= new WorkspaceService({
+      repository: new DrizzleWorkspaceRepository(this.db),
+      cloneDir: this.config.cloneDir,
+    }));
   }
 
   get codeIndex(): CodeIndex {

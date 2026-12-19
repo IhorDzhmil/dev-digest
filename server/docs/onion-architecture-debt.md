@@ -50,11 +50,11 @@ A failure between two statements leaves partial data. Fixed items are covered by
 
 Move the queries to a `repository.ts` behind a port and the logic to a service.
 
-- [ ] [pulls/routes.ts](../src/modules/pulls/routes.ts): the largest case. It also holds use-case logic: GitHub
+- [x] [pulls/routes.ts](../src/modules/pulls/routes.ts): the largest case. It also holds use-case logic: GitHub
   sync, diff-stat backfill, offline fallback.
-- [ ] [settings/routes.ts](../src/modules/settings/routes.ts): also holds the key check in `test-connection`
-- [ ] [polling/routes.ts](../src/modules/polling/routes.ts): nearly the same PR upsert as in `pulls/routes.ts`
-- [ ] [workspace/routes.ts](../src/modules/workspace/routes.ts): one query, a good first item
+- [x] [settings/routes.ts](../src/modules/settings/routes.ts): also holds the key check in `test-connection`
+- [x] [polling/routes.ts](../src/modules/polling/routes.ts): nearly the same PR upsert as in `pulls/routes.ts`
+- [x] [workspace/routes.ts](../src/modules/workspace/routes.ts): one query, a good first item
 
 ## 3. Services tied to infrastructure
 
@@ -88,7 +88,7 @@ Each item lists what the file should stop importing. The target is a `deps` obje
 - [ ] [helpers.ts](../src/modules/agents/helpers.ts): types from `repository.ts`
 
 **settings**
-- [ ] [feature-models.ts](../src/modules/settings/feature-models.ts): `Container`, and SQL through `container.db`
+- [x] [feature-models.ts](../src/modules/settings/feature-models.ts): `Container`, and SQL through `container.db`
 
 ## 4. Adapters that know a module
 

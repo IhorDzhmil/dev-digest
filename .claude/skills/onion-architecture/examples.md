@@ -5,8 +5,7 @@ Example 1 is complete; the others show only the part that matters.
 
 ## 1. A complete module
 
-**Before** - the route knows Drizzle, the schema and the mapping (the shape of
-`modules/workspace/routes.ts` today):
+**Before** - the route knows Drizzle, the schema and the mapping:
 
 ```ts
 app.get('/workspace', async (req) => {
@@ -169,7 +168,7 @@ it('marks a repo polled more than a day ago as outdated', async () => {
 
 ## 2. Several writes, one repository
 
-**Before** - `GET /pulls/:id` in `modules/pulls/routes.ts`. If the insert fails, the files are gone:
+**Before** - separate statements. If the insert fails, the files are gone:
 
 ```ts
 await container.db.delete(t.prFiles).where(eq(t.prFiles.prId, pr.id));

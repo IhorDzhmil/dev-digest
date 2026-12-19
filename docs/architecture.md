@@ -61,7 +61,7 @@ sequenceDiagram
 | Step | Code | Deeper doc |
 |------|------|-----------|
 | Add repo, clone, index | `server/src/modules/repos/service.ts`, `server/src/platform/jobs.ts` | [repo-intel indexing-jobs](../server/src/modules/repo-intel/docs/indexing-jobs.md) |
-| Import PR list / detail (local-first fallback to DB) | `server/src/modules/pulls/routes.ts`, `polling/routes.ts` | [server README](../server/README.md) |
+| Import PR list / detail (local-first fallback to DB) | `server/src/modules/pulls/service.ts`, `polling/routes.ts` | [server README](../server/README.md) |
 | Trigger run, background execution, SSE, persist | `server/src/modules/reviews/{routes,service,run-executor}.ts` | [review-run-lifecycle](../server/docs/review-run-lifecycle.md) |
 | Diff source (`git diff` → fallback `pr_files.patch`) | `server/src/modules/reviews/diff-loader.ts` | — |
 | Context enrichment (repo map, rank note, callers) | `run-executor.ts` → `container.repoIntel.*` | [facade-contract](../server/src/modules/repo-intel/docs/facade-contract.md) |
