@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { countPulls, filterPulls } from "./helpers";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { countPulls, filterPulls, relativeTime, sizeOf } from "./helpers";
 import type { PrMeta } from "./constants";
 
 const pr = (number: number, o: Partial<PrMeta>) =>
@@ -30,5 +30,32 @@ describe("filterPulls", () => {
 describe("countPulls", () => {
   it("counts merged PRs neither as open nor as needing review", () => {
     expect(countPulls(PULLS)).toEqual({ open: 2, needsReview: 1 });
+  });
+});
+
+describe("sizeOf", () => {
+  it.each([
+    [99, "S"],
+    [100, "M"],
+    [399, "M"],
+    [400, "L"],
+  ])("%i changed lines is %s", (lines, size) => {
+    expect(sizeOf(pr(1, { additions: lines - 1, deletions: 1 }))).toEqual({ size, lines });
+  });
+});
+
+describe("relativeTime", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["2026-01-10T11:59:50Z", "now"],
+    ["2026-01-10T11:15:00Z", "45m"],
+    ["2026-01-10T09:00:00Z", "3h"],
+    ["2026-01-08T12:00:00Z", "2d"],
+    ["not a date", "—"],
+    [null, "—"],
+  ])("%s is %s", (iso, label) => {
+    vi.useFakeTimers({ now: new Date("2026-01-10T12:00:00Z") });
+    expect(relativeTime(iso)).toBe(label);
   });
 });
