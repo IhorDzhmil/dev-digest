@@ -31,8 +31,8 @@ pnpm test         # vitest + jsdom, fetch mocked — no API needed
 ## Gotchas
 - Live runs are **server-sourced** (`usePrActiveRuns`, polls every 4 s while non-empty),
   not local state — that is what makes them survive reload/navigation.
-- Run completion is detected when the SSE stream closes (`useRunEvents` → `RunStatus.onDone`);
-  the page then invalidates `pr-active-runs`, `pr-runs` and refetches `reviews`.
+- Run completion is detected when a run id leaves `pr-active-runs` (`useRefreshOnRunFinish`, page
+  level); it invalidates `pr-runs` and `reviews`. SSE close only re-checks the active list sooner.
 - `client/src/vendor/shared` has already diverged from `server/src/vendor/shared` — when a
   contract changes, update both copies.
 - Runtime agent errors arrive as SSE `error` events (toast in `useRunEvents`), not as query errors.

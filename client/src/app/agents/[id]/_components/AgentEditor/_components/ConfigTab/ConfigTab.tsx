@@ -23,20 +23,10 @@ export function ConfigTab({ agent }: { agent: Agent }) {
   const [strategy, setStrategy] = React.useState<ReviewStrategy>(agent.strategy);
   const [ciFailOn, setCiFailOn] = React.useState<CiFailOn>(agent.ci_fail_on);
   const [repoIntel, setRepoIntel] = React.useState(agent.repo_intel);
-  const [enabled, setEnabled] = React.useState(agent.enabled);
-
-  // Reset local form when switching agents.
-  React.useEffect(() => {
-    setName(agent.name);
-    setDescription(agent.description);
-    setProvider(agent.provider);
-    setModel(agent.model);
-    setSystemPrompt(agent.system_prompt);
-    setStrategy(agent.strategy);
-    setCiFailOn(agent.ci_fail_on);
-    setRepoIntel(agent.repo_intel);
-    setEnabled(agent.enabled);
-  }, [agent.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The agent list toggles `enabled` too, so keep only the user's unsaved change
+  // here and read the rest from the agent — a copy would overwrite that toggle.
+  const [enabledDraft, setEnabledDraft] = React.useState<boolean | null>(null);
+  const enabled = enabledDraft ?? agent.enabled;
 
   const { data: models } = useProviderModels(provider);
   // Show the price (USD per 1M in/out tokens) in the label when the provider
@@ -65,13 +55,16 @@ export function ConfigTab({ agent }: { agent: Agent }) {
           strategy,
           ci_fail_on: ciFailOn,
           repo_intel: repoIntel,
-          enabled,
+          ...(enabledDraft != null ? { enabled: enabledDraft } : {}),
         },
       },
       {
         // Failures are surfaced by the global mutation error toast; confirm the
         // save with a success toast (not just the inline "Saved (vN)" note).
-        onSuccess: (data) => toast.success(t("config.savedToast", { version: data.version })),
+        onSuccess: (data) => {
+          setEnabledDraft(null);
+          toast.success(t("config.savedToast", { version: data.version }));
+        },
       },
     );
 
@@ -81,7 +74,7 @@ export function ConfigTab({ agent }: { agent: Agent }) {
         <h2 style={s.h2}>{t("config.title")}</h2>
         <label style={s.enabledLabel}>
           {t("config.enabled")}
-          <Toggle on={enabled} onChange={setEnabled} size={16} />
+          <Toggle on={enabled} onChange={setEnabledDraft} size={16} />
         </label>
       </div>
       <FormField label={t("config.name")} required>

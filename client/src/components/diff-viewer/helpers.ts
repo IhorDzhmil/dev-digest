@@ -28,6 +28,10 @@ export function parsePatch(patch: string | null | undefined): Line[] {
     } else if (raw.startsWith("-")) {
       out.push({ kind: "del", text: raw.slice(1), oldNo });
       oldNo++;
+    } else if (raw.startsWith("\\")) {
+      // "\ No newline at end of file" describes the previous line; it is not a
+      // file line, so it gets no number and must not advance the counters.
+      out.push({ kind: "ctx", text: raw });
     } else {
       out.push({ kind: "ctx", text: raw.slice(raw.startsWith(" ") ? 1 : 0), oldNo, newNo });
       oldNo++;
