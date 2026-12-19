@@ -25,6 +25,10 @@ pnpm db:seed                                         # idempotent demo data
 
 ## Conventions (non-default)
 - Layers: `routes` (Zod validation, `getContext()` for workspace) → `service` → `repository`.
+  Dependencies point inward only → use the `onion-architecture` skill
+  (`.claude/skills/onion-architecture/SKILL.md`) before writing or moving backend code.
+  On structure it overrides examples in the library skills (fastify, drizzle, zod, typescript).
+- New services take explicit ports, not the `Container`; wire them in `container.ts`.
 - DI only through `Container`. A module never imports from another module's folder —
   use shared repos on the container (`container.agentsRepo`, `container.repoIntel`, …).
 - Every query is scoped by `workspaceId`.
