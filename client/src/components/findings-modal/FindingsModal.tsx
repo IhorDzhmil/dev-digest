@@ -4,7 +4,7 @@ import React from "react";
 import { useTranslations } from "next-intl";
 import { Modal, Icon, SEV, CategoryTag, Skeleton } from "@devdigest/ui";
 import type { FindingRecord } from "@devdigest/shared";
-import { SEVERITY_ORDER } from "@/app/repos/[repoId]/pulls/[number]/_components/FindingsPanel/constants";
+import { SEVERITY_ORDER } from "@/lib/severity";
 import { s } from "./styles";
 
 export type FindingsModalItem = { finding: FindingRecord; agentName: string | null };

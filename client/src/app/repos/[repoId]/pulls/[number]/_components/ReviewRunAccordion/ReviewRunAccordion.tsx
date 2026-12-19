@@ -10,18 +10,9 @@ import { Icon, Badge } from "@devdigest/ui";
 import type { ReviewRecord, Verdict } from "@devdigest/shared";
 import { FindingsPanel } from "../FindingsPanel";
 import { VerdictBanner } from "../VerdictBanner";
+import { VERDICT_META } from "../VerdictBanner/constants";
+import { formatDateTime } from "@/lib/format-date";
 import { useDeleteReview } from "../../../../../../../lib/hooks/reviews";
-
-const VERDICT_COLOR: Record<string, string> = {
-  request_changes: "var(--crit)",
-  comment: "var(--warn)",
-  approve: "var(--ok)",
-};
-
-function formatWhen(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
-}
 
 export function ReviewRunAccordion({
   review,
@@ -54,7 +45,7 @@ export function ReviewRunAccordion({
   const del = useDeleteReview(prId);
   const findings = review.findings;
   const blockers = findings.filter((f) => f.severity === "CRITICAL" && !f.dismissed_at).length;
-  const verdictColor = review.verdict ? VERDICT_COLOR[review.verdict] ?? "var(--text-muted)" : "var(--text-muted)";
+  const verdictColor = review.verdict ? VERDICT_META[review.verdict as Verdict]?.c : undefined;
 
   return (
     <div
@@ -89,7 +80,7 @@ export function ReviewRunAccordion({
         <Icon.Cpu size={15} style={{ color: "var(--text-muted)" }} />
         <span style={{ fontWeight: 600, fontSize: 14 }}>{review.agent_name ?? "Agent"}</span>
         {review.verdict && (
-          <Badge color={verdictColor} bg="transparent">
+          <Badge color={verdictColor ?? "var(--text-muted)"} bg="transparent">
             {review.verdict.replace("_", " ")}
           </Badge>
         )}
@@ -104,7 +95,7 @@ export function ReviewRunAccordion({
           </Badge>
         )}
         <span className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>
-          {formatWhen(review.created_at)}
+          {formatDateTime(review.created_at)}
         </span>
         <button
           onClick={(e) => {
