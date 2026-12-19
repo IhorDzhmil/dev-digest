@@ -107,8 +107,9 @@ export interface ReviewRepository {
   listRunsForPull(workspaceId: string, prId: string): Promise<RunSummary[]>;
   /** Delete a run with its trace and the review it produced. */
   deleteAgentRun(workspaceId: string, runId: string): Promise<boolean>;
+  runExists(workspaceId: string, runId: string): Promise<boolean>;
   /** No-op (false) if the run already finished. */
-  cancelRunIfRunning(runId: string): Promise<boolean>;
+  cancelRunIfRunning(workspaceId: string, runId: string): Promise<boolean>;
   /** Mark every `running` run as failed; returns how many there were. */
   reapStaleRunningRuns(): Promise<number>;
 
@@ -136,7 +137,7 @@ export interface ReviewRepository {
 
   /** Persist the WHOLE run log as ONE document. */
   saveRunTrace(runId: string, trace: RunTrace): Promise<void>;
-  getRunTrace(runId: string): Promise<RunTrace | undefined>;
+  getRunTrace(workspaceId: string, runId: string): Promise<RunTrace | undefined>;
 }
 
 /** The agents a review can run (implemented by the agents module). */

@@ -67,16 +67,23 @@ export class ReviewService {
     return this.deps.reviews.deleteAgentRun(workspaceId, runId);
   }
 
+  /** Throws NotFoundError unless the run exists in this workspace. */
+  async requireRun(workspaceId: string, runId: string): Promise<void> {
+    const exists = await this.deps.reviews.runExists(workspaceId, runId);
+    if (!exists) throw new NotFoundError('Run not found');
+  }
+
   /**
    * Cancel an in-flight run. Signals a live runner to stop at its next
    * checkpoint AND marks the DB row cancelled + completes the bus immediately —
    * so cancel also works for ORPHANED runs (whose background process died on a
    * server restart) where signalling alone would do nothing.
    */
-  async cancelRun(runId: string): Promise<void> {
+  async cancelRun(workspaceId: string, runId: string): Promise<void> {
+    await this.requireRun(workspaceId, runId);
     this.publish(runId, 'info', 'Cancellation requested — stopping…');
     this.deps.runBus.cancel(runId);
-    await this.deps.reviews.cancelRunIfRunning(runId);
+    await this.deps.reviews.cancelRunIfRunning(workspaceId, runId);
     this.deps.runBus.complete(runId);
   }
 
@@ -160,7 +167,7 @@ export class ReviewService {
     }));
   }
 
-  async getRunTrace(runId: string): Promise<RunTrace | undefined> {
-    return this.deps.reviews.getRunTrace(runId);
+  async getRunTrace(workspaceId: string, runId: string): Promise<RunTrace | undefined> {
+    return this.deps.reviews.getRunTrace(workspaceId, runId);
   }
 }
