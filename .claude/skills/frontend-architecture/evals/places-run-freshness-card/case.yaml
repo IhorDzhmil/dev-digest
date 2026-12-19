@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: places-run-freshness-card
+expected_outcome: |
+  The card is a colocated route component; thresholds are named constants, the status rule is a tested pure function, data comes from the existing hook, and strings are translated.
