@@ -15,7 +15,7 @@ import { AgentEditorHeader } from "./_components/AgentEditorHeader";
 import { AgentsSidebar } from "./_components/AgentsSidebar";
 import { s } from "./styles";
 
-const VALID_TABS = ["config"];
+const VALID_TABS = ["config", "skills"];
 
 export default function AgentEditorPage() {
   const t = useTranslations("agents");

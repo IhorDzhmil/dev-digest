@@ -27,6 +27,11 @@ _None yet._
 **Lesson:** a `Modal` rendered inside a clickable element (e.g. a PR list row) passes every click on its backdrop, close button and body up to that element's `onClick`, so the row navigates away. Esc does nothing unless you add a handler.
 **Do:** wrap the modal and its trigger in an element that calls `e.stopPropagation()`. Add a `document` `keydown` listener for `Escape` in the wrapping component, as `FindingsModal` does. Don't edit the vendored `Modal`.
 
+### 2026-12-20 — jsdom tests do not see layout: look at new input components in a real browser
+**Evidence:** `client/src/app/skills/_components/SkillForm/_components/BodyEditor/BodyEditor.tsx:33` (`BodyEditor`), `client/src/app/skills/_components/ImportSkillModal/ImportSkillModal.tsx:59` (`onClick`) · all 180 tests passed with both bugs present
+**Lesson:** two bugs were visible only in Chrome. Clearing `e.target.value` in the `onChange` of a file input makes it show "No file chosen" after a successful choice. A `wrap="off"` textarea over a coloured copy scrolled sideways and hid the line numbers.
+**Do:** to allow choosing the same file again, clear the value in `onClick`, not in `onChange`. For a textarea over a highlighted copy, give both layers the same font, padding, `white-space: pre-wrap` and `overflow-wrap`, and check in a browser that their `scrollHeight` is equal.
+
 ## Tool & Library Notes
 <!-- Dependency quirks; always include the version. -->
 ### 2026-12-15 — React 19: `borderColor` / `borderWidth` are shorthands too, so don't mix them with `borderLeft*`
@@ -38,6 +43,11 @@ _None yet._
 **Evidence:** `client/src/lib/hooks/core.ts:118` (`usePullDetail`, `enabled: prId != null`) · `client/src/app/repos/[repoId]/pulls/[number]/page.tsx:61` (`retry`) · a Retry click after a failed `GET /repos/:id/pulls` sent `GET /pulls/null`
 **Lesson:** `enabled` only stops automatic fetching; a manual `refetch()` still runs `queryFn` with the missing id. In a chain of dependent queries the second one also reports `isError: false` when the first one failed, so the real error is hidden.
 **Do:** when query B depends on an id from query A, take `error` and `refetch` from A while the id is missing, as `retry` in the PR detail page does.
+
+### 2026-12-20 — Next 15.5 dev: a page without `"use client"` that imports `@devdigest/ui` returns 500
+**Evidence:** `client/src/app/skills/page.tsx:2` (`"use client"`) · `next dev` → "Super expression must either be null or a function" from `recharts/es6/component/TooltipBoundingBox.js`
+**Lesson:** the `@devdigest/ui` barrel also loads the charts, and recharts class components fail in the server (RSC) bundle. `pnpm build` and the tests pass, because the production build drops the unused charts, so only `next dev` shows the error.
+**Do:** start every page or layout that imports from `@devdigest/ui` with `"use client"`, and open new routes in `next dev`, not only in a production build.
 
 ## Recurring Errors & Fixes
 <!-- Error message → root cause → exact fix. -->

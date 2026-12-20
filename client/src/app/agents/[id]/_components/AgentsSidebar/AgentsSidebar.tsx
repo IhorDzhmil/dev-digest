@@ -4,7 +4,7 @@
 import React from "react";
 import { useTranslations } from "next-intl";
 import { Button, Dropdown } from "@devdigest/ui";
-import type { Agent } from "@devdigest/shared";
+import type { AgentListItem } from "@devdigest/shared";
 import { AgentCard } from "../../../_components/AgentCard";
 import { s } from "./styles";
 
@@ -15,7 +15,7 @@ export function AgentsSidebar({
   onToggle,
   onCreate,
 }: {
-  agents: Agent[];
+  agents: AgentListItem[];
   activeId: string;
   onSelect: (id: string) => void;
   onToggle: (id: string, enabled: boolean) => void;
@@ -44,6 +44,7 @@ export function AgentsSidebar({
           <AgentCard
             key={a.id}
             ag={a}
+            skillCount={a.skill_count}
             active={a.id === activeId}
             onClick={() => onSelect(a.id)}
             onToggle={(enabled) => onToggle(a.id, enabled)}
