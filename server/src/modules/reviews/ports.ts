@@ -158,3 +158,12 @@ export interface RepoContext {
   ): Promise<{ text: string; tokens: number; cached: boolean; degraded?: boolean }>;
   getFileRank(repoId: string, paths: string[]): Promise<{ percentile: number }[]>;
 }
+
+/** The skills an agent brings to a review (implemented by the skills module). */
+export interface AgentSkillsSource {
+  /** Linked AND enabled skills, in the order the user chose. */
+  enabledForAgent(
+    workspaceId: string,
+    agentId: string,
+  ): Promise<{ name: string; description: string; body: string }[]>;
+}

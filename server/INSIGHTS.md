@@ -63,6 +63,11 @@ promote it to AGENTS.md (Gotchas). Written by the `engineering-insights` skill
 **Lesson:** Both use a literal NUL character as a separator inside a template string. `git diff` then shows only "Binary files differ" and a plain search reports "binary file matches", so changes in these files are easily missed in a review.
 **Do:** Read them with `git diff --text` and `grep -a`. In new code write the escape `\0` instead of the raw character: the string is the same and the file stays text.
 
+### 2026-12-20 — fflate 0.8: limit the unpacked size by counting output, and feed the input in small steps
+**Evidence:** `server/src/adapters/archive/zip.ts:6` (`STEP_BYTES`), `server/src/adapters/archive/zip.ts:25` (`read`) · `cd server && pnpm exec vitest run test/skills-import.test.ts` (AC-S13: false declared size)
+**Lesson:** the size in a zip header is written by the author of the archive and can be false, so checking it does not stop a zip bomb. The streaming `Unzip` inflates everything it gets in one `push`, so a limit checked between pushes works only if the pushes are small.
+**Do:** for untrusted archives use `Unzip` + `UnzipInflate`, push about 1 KB at a time, add up the chunk lengths and stop at the limit. Also skip `__MACOSX/`, `.DS_Store` and `._*`: macOS adds a `._name.md` twin that looks like a second markdown file.
+
 ## Recurring Errors & Fixes
 <!-- Error message → root cause → exact fix. -->
 _None yet._

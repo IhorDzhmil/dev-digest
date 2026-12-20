@@ -1,5 +1,6 @@
 import type {
   Agent,
+  AgentListItem,
   AgentSkillLink,
   AgentVersion,
   CiFailOn,
@@ -8,7 +9,8 @@ import type {
   Provider,
   ReviewStrategy,
 } from '@devdigest/shared';
-import type { AgentsRepository } from './ports.js';
+import { ValidationError } from '../../platform/errors.js';
+import type { AgentsRepository, SkillCatalog } from './ports.js';
 
 /**
  * A2 — agents service. Business logic for the Agents tab + Agent Editor.
@@ -20,6 +22,7 @@ import type { AgentsRepository } from './ports.js';
 
 export interface AgentsDeps {
   agents: AgentsRepository;
+  skills: SkillCatalog;
   /** Throws when the provider key is not configured. */
   llm: (provider: Provider) => Promise<LLMProvider>;
 }
@@ -53,7 +56,7 @@ export interface UpdateAgentInput {
 export class AgentsService {
   constructor(private deps: AgentsDeps) {}
 
-  async list(workspaceId: string): Promise<Agent[]> {
+  async list(workspaceId: string): Promise<AgentListItem[]> {
     return this.deps.agents.list(workspaceId);
   }
 
@@ -143,6 +146,7 @@ export class AgentsService {
   ): Promise<AgentSkillLink[] | undefined> {
     const agent = await this.deps.agents.getById(workspaceId, agentId);
     if (!agent) return undefined;
+    await this.requireSkills(workspaceId, skillIds);
     await this.deps.agents.setSkills(agentId, skillIds);
     return this.skillLinks(agentId);
   }
@@ -156,10 +160,22 @@ export class AgentsService {
   ): Promise<AgentSkillLink[] | undefined> {
     const agent = await this.deps.agents.getById(workspaceId, agentId);
     if (!agent) return undefined;
+    await this.requireSkills(workspaceId, [skillId]);
     const existing = await this.deps.agents.skillLinks(agentId);
     const resolvedOrder = order ?? existing.length;
     await this.deps.agents.linkSkill(agentId, skillId, resolvedOrder);
     return this.skillLinks(agentId);
+  }
+
+  /** Every id must be a skill of this workspace, listed once. */
+  private async requireSkills(workspaceId: string, skillIds: string[]): Promise<void> {
+    if (new Set(skillIds).size !== skillIds.length) {
+      throw new ValidationError('A skill can be linked only once');
+    }
+    if (skillIds.length === 0) return;
+    const existing = new Set(await this.deps.skills.existingIds(workspaceId, skillIds));
+    const unknown = skillIds.filter((id) => !existing.has(id));
+    if (unknown.length > 0) throw new ValidationError('Unknown skill', { skill_ids: unknown });
   }
 
   /**

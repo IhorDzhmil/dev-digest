@@ -286,3 +286,12 @@ export interface SecretsProvider {
    */
   set?(key: SecretKey, value: string): Promise<void>;
 }
+
+// ---------- Archives ----------
+/** Reads uploaded archives in memory. Throws a validation error for a broken archive. */
+export interface ArchiveReader {
+  /** Paths of all files (directories excluded). Unpacks nothing. */
+  list(data: Uint8Array): string[];
+  /** Unpacks one file and stops as soon as it exceeds `maxBytes`. */
+  read(data: Uint8Array, path: string, maxBytes: number): Uint8Array;
+}

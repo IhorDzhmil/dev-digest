@@ -165,6 +165,7 @@ d('GET /agents/:id/versions', () => {
 
     const service = new AgentsService({
       agents: repo,
+      skills: { existingIds: async (_ws, ids) => ids },
       llm: async () => new MockLLMProvider('openai'),
     });
     const [{ id: defaultWs }] = await db

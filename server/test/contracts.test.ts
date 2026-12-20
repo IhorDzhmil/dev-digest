@@ -16,6 +16,8 @@ import {
   Repo,
   PrDetail,
   PrMeta,
+  PromptAssembly,
+  SkillListItem,
   RunStats,
   RunSummary,
 } from '@devdigest/shared';
@@ -24,6 +26,22 @@ import {
  * Contract tests — parse/round-trip the fixtures from data.jsx/data2.jsx
  * so feature agents can rely on the schemas matching the prototype data.
  */
+describe('skills contracts', () => {
+  it('AC-S18: an old trace without skills_tokens stays valid', () => {
+    expect(PromptAssembly.safeParse({ system: 's', user: 'u' }).success).toBe(true);
+    expect(PromptAssembly.parse({ system: 's', user: 'u', skills: 'x', skills_tokens: 3 }).skills_tokens).toBe(3);
+  });
+
+  it('AC-S18: both vendored copies accept the same skill', async () => {
+    const client = await import('../../client/src/vendor/shared/contracts/knowledge.js');
+    const item = {
+      id: '1', name: 'n', description: '', type: 'custom', source: 'imported_file',
+      body: 'b', enabled: false, version: 1, vetted_at: null, agent_count: 2,
+    };
+    expect(client.SkillListItem.parse(item)).toEqual(SkillListItem.parse(item));
+  });
+});
+
 describe('AI contracts parse fixtures', () => {
   it('Review + Finding (data.jsx VERDICT/FINDINGS)', () => {
     const review = Review.parse({

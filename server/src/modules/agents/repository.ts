@@ -1,9 +1,10 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, count, desc, eq } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import * as t from '../../db/schema.js';
 import {
   AgentVersionConfig,
   type Agent,
+  type AgentListItem,
   type AgentSkillLink,
   type AgentVersion,
 } from '@devdigest/shared';
@@ -21,12 +22,14 @@ import type { AgentsRepository, InsertAgent, UpdateAgent } from './ports.js';
 export class DrizzleAgentsRepository implements AgentsRepository {
   constructor(private db: Db) {}
 
-  async list(workspaceId: string): Promise<Agent[]> {
+  async list(workspaceId: string): Promise<AgentListItem[]> {
     const rows = await this.db
-      .select()
+      .select({ agent: t.agents, skillCount: count(t.agentSkills.skillId) })
       .from(t.agents)
-      .where(eq(t.agents.workspaceId, workspaceId));
-    return rows.map(toAgent);
+      .leftJoin(t.agentSkills, eq(t.agentSkills.agentId, t.agents.id))
+      .where(eq(t.agents.workspaceId, workspaceId))
+      .groupBy(t.agents.id);
+    return rows.map((r) => ({ ...toAgent(r.agent), skill_count: r.skillCount }));
   }
 
   async listEnabled(workspaceId: string): Promise<Agent[]> {

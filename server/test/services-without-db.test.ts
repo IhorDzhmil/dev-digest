@@ -6,7 +6,8 @@ import type { AgentsRepository } from '../src/modules/agents/ports.js';
 import { AgentsService } from '../src/modules/agents/service.js';
 import type { RepoRepository } from '../src/modules/repos/ports.js';
 import { RepoService } from '../src/modules/repos/service.js';
-import type { ReviewDto, ReviewRepository } from '../src/modules/reviews/ports.js';
+import type { ReviewDto, ReviewPull, ReviewRepository } from '../src/modules/reviews/ports.js';
+import { ReviewRunExecutor } from '../src/modules/reviews/run-executor.js';
 import { ReviewService, type ReviewDeps } from '../src/modules/reviews/service.js';
 import { RunBus } from '../src/platform/sse.js';
 
@@ -21,6 +22,7 @@ describe('AgentsService', () => {
   it('listModels degrades to [] when the provider key is missing', async () => {
     const service = new AgentsService({
       agents: fake<AgentsRepository>({}),
+      skills: { existingIds: async (_ws, ids) => ids },
       llm: async () => {
         throw new Error('OPENAI_API_KEY is not configured');
       },
@@ -32,6 +34,7 @@ describe('AgentsService', () => {
     const setSkills = vi.fn();
     const service = new AgentsService({
       agents: fake<AgentsRepository>({ getById: async () => undefined, setSkills }),
+      skills: { existingIds: async (_ws, ids) => ids },
       llm: vi.fn(),
     });
     expect(await service.setSkills('other', 'a1', [])).toBeUndefined();
@@ -80,6 +83,8 @@ describe('ReviewService', () => {
       git: new MockGitClient(),
       llm: vi.fn(),
       repoIntel: fake<ReviewDeps['repoIntel']>({}),
+      skills: { enabledForAgent: async () => [] },
+      tokenizer: { count: (text) => text.length },
       runBus: new RunBus(),
     });
 
@@ -98,6 +103,35 @@ describe('ReviewService', () => {
     });
     const names = (await service.reviewsForPull('ws', 'p1')).map((r) => r.agent_name);
     expect(names).toEqual(['General', null, null]);
+  });
+
+  it('AC-S17: a run fails without an LLM call when skills cannot be loaded', async () => {
+    const completeAgentRun = vi.fn(async () => undefined);
+    const llm = vi.fn();
+    const executor = new ReviewRunExecutor({
+      reviews: fake<ReviewRepository>({
+        getPatches: async () => [],
+        completeAgentRun,
+        saveRunTrace: async () => undefined,
+      }),
+      git: new MockGitClient(),
+      llm,
+      repoIntel: fake<ReviewDeps['repoIntel']>({}),
+      skills: {
+        enabledForAgent: async () => {
+          throw new Error('skills are unavailable');
+        },
+      },
+      tokenizer: { count: () => 0 },
+      runBus: new RunBus(),
+    });
+    const pull = { id: 'p1', repoId: 'r1', number: 1, title: 'T', base: 'main', headSha: 's' } as ReviewPull;
+    await executor.executeRuns('ws', pull, { owner: 'acme', name: 'api' }, [{ agent, runId: 'run1' }]);
+    expect(completeAgentRun).toHaveBeenCalledWith(
+      'run1',
+      expect.objectContaining({ status: 'failed', error: 'skills are unavailable' }),
+    );
+    expect(llm).not.toHaveBeenCalled();
   });
 
   it('a finding from another workspace is a 404', async () => {

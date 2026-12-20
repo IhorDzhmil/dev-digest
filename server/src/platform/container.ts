@@ -33,6 +33,9 @@ import { PriceBook } from './price-book.js';
 import { ConfigError } from './errors.js';
 import { DrizzleAgentsRepository } from '../modules/agents/repository.js';
 import { AgentsService } from '../modules/agents/service.js';
+import { DrizzleSkillsRepository } from '../modules/skills/repository.js';
+import { SkillsService } from '../modules/skills/service.js';
+import { ZipArchiveReader } from '../adapters/archive/zip.js';
 import { DrizzleRepoRepository } from '../modules/repos/repository.js';
 import { RepoService } from '../modules/repos/service.js';
 import { DrizzleReviewRepository } from '../modules/reviews/repository.js';
@@ -100,6 +103,7 @@ export class Container {
 
   // Shared repository: agents are managed by one module and run by another.
   private _agentsRepo?: DrizzleAgentsRepository;
+  private _skillsRepo?: DrizzleSkillsRepository;
   private _depgraph?: DepGraph;
   private _tokenizer?: Tokenizer;
   private _priceBook?: PriceBook;
@@ -110,6 +114,7 @@ export class Container {
   private _repoIntelService?: RepoIntelService;
   private _repoService?: RepoService;
   private _reviewService?: ReviewService;
+  private _skillsService?: SkillsService;
   private _settingsService?: SettingsService;
   private _workspaceService?: WorkspaceService;
 
@@ -137,7 +142,20 @@ export class Container {
   get agentsService(): AgentsService {
     return (this._agentsService ??= new AgentsService({
       agents: this.agentsRepo,
+      skills: this.skillsRepo,
       llm: (provider) => this.llm(provider),
+    }));
+  }
+
+  get skillsRepo(): DrizzleSkillsRepository {
+    return (this._skillsRepo ??= new DrizzleSkillsRepository(this.db));
+  }
+
+  get skillsService(): SkillsService {
+    return (this._skillsService ??= new SkillsService({
+      skills: this.skillsRepo,
+      archive: new ZipArchiveReader(),
+      now: () => new Date(),
     }));
   }
 
@@ -156,6 +174,8 @@ export class Container {
       git: this.git,
       llm: (provider) => this.llm(provider),
       repoIntel: this.repoIntel,
+      skills: this.skillsRepo,
+      tokenizer: this.tokenizer,
       runBus: this.runBus,
     }));
   }

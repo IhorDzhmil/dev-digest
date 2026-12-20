@@ -1,5 +1,6 @@
 import type {
   Agent,
+  AgentListItem,
   AgentSkillLink,
   AgentVersion,
   CiFailOn,
@@ -37,7 +38,8 @@ export interface UpdateAgent {
 
 /** Methods that take only an `agentId` expect the caller to have checked its workspace. */
 export interface AgentsRepository {
-  list(workspaceId: string): Promise<Agent[]>;
+  /** All agents with the number of linked skills. */
+  list(workspaceId: string): Promise<AgentListItem[]>;
   getById(workspaceId: string, id: string): Promise<Agent | undefined>;
   /** Returns false if no such agent existed in the workspace. */
   deleteById(workspaceId: string, id: string): Promise<boolean>;
@@ -56,4 +58,10 @@ export interface AgentsRepository {
   linkSkill(agentId: string, skillId: string, order: number): Promise<void>;
   /** Replace all links with `skillIds`, in that order. */
   setSkills(agentId: string, skillIds: string[]): Promise<void>;
+}
+
+/** Which skills exist (implemented by the skills module). */
+export interface SkillCatalog {
+  /** The given ids that are skills of this workspace, in any order. */
+  existingIds(workspaceId: string, ids: string[]): Promise<string[]>;
 }

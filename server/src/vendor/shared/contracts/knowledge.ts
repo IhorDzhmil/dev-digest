@@ -115,7 +115,7 @@ export type MemoryItem = z.infer<typeof MemoryItem>;
 export const SkillType = z.enum(['rubric', 'convention', 'security', 'custom']);
 export type SkillType = z.infer<typeof SkillType>;
 
-export const SkillSource = z.enum(['manual', 'imported_url', 'extracted', 'community']);
+export const SkillSource = z.enum(['manual', 'imported_url', 'imported_file', 'extracted', 'community']);
 export type SkillSource = z.infer<typeof SkillSource>;
 
 export const Skill = z.object({
@@ -128,8 +128,38 @@ export const Skill = z.object({
   enabled: z.boolean(),
   version: z.number().int(),
   evidence_files: z.array(z.string()).nullish(),
+  /** When an imported skill was first enabled; null = never (or a manual skill). */
+  vetted_at: z.string().nullable(),
 });
 export type Skill = z.infer<typeof Skill>;
+
+/** A skill in the list, with the number of agents it is linked to. */
+export const SkillListItem = Skill.extend({ agent_count: z.number().int() });
+export type SkillListItem = z.infer<typeof SkillListItem>;
+
+/** One immutable body snapshot. A null message = the user gave no description. */
+export const SkillVersion = z.object({
+  skill_id: z.string(),
+  version: z.number().int(),
+  body: z.string(),
+  message: z.string().nullable(),
+  created_at: z.string(),
+});
+export type SkillVersion = z.infer<typeof SkillVersion>;
+
+/** What an import would create. Nothing is saved until the user confirms. */
+export const SkillImportPreview = z.object({
+  name: z.string(),
+  description: z.string(),
+  type: SkillType,
+  body: z.string(),
+  ignored_files: z.array(z.string()),
+});
+export type SkillImportPreview = z.infer<typeof SkillImportPreview>;
+
+/** An agent that uses a skill. */
+export const SkillAgent = z.object({ id: z.string(), name: z.string() });
+export type SkillAgent = z.infer<typeof SkillAgent>;
 
 export const CommunitySkill = z.object({
   name: z.string(),
@@ -190,6 +220,10 @@ export const Agent = z.object({
   repo_intel: z.boolean().default(true),
 });
 export type Agent = z.infer<typeof Agent>;
+
+/** An agent in the list, with the number of skills linked to it. */
+export const AgentListItem = Agent.extend({ skill_count: z.number().int() });
+export type AgentListItem = z.infer<typeof AgentListItem>;
 
 export const AgentSkillLink = z.object({
   agent_id: z.string(),

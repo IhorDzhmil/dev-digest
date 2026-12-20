@@ -28,7 +28,8 @@ stateDiagram-v2
   `RunLogger` fans the events out into **every** queued run's buffer. A pre-work
   failure fails *all* runs (`failAll`).
 - **Per agent (`runOneAgent`), sequential, failures isolated:**
-  1. `deps.llm(agent.provider)` (throws if the key is missing → run `failed`)
+  1. `loadSkills`: the agent's linked and enabled skills, in order, plus a `skills: …` log line.
+     A load error fails the run before any LLM call; then `deps.llm(agent.provider)` (throws if the key is missing → run `failed`)
   2. If `agent.repo_intel !== false`: callers digest, repo map, rank note (all best-effort;
      enrichment errors become info lines, never a failed run)
   3. `reviewPullRequest(...)` from reviewer-core with `checkCancelled` and `onEvent`

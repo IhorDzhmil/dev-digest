@@ -6,10 +6,16 @@ import type {
   RunTrace,
   UnifiedDiff,
 } from '@devdigest/shared';
-import { reviewPullRequest, countBlockers } from '@devdigest/reviewer-core';
+import { reviewPullRequest, countBlockers, formatSkill } from '@devdigest/reviewer-core';
 import { RunLogger } from '../../platform/run-logger.js';
 import type { RunBus } from '../../platform/sse.js';
-import type { RepoContext, ReviewPull, ReviewRepoRef, ReviewRepository } from './ports.js';
+import type {
+  AgentSkillsSource,
+  RepoContext,
+  ReviewPull,
+  ReviewRepoRef,
+  ReviewRepository,
+} from './ports.js';
 import { REVIEW_STRATEGY } from './constants.js';
 import { taskLine } from './helpers.js';
 import { loadDiff } from './diff-loader.js';
@@ -36,6 +42,8 @@ export interface RunExecutorDeps {
   /** Throws when the provider key is not configured. */
   llm: (provider: Provider) => Promise<LLMProvider>;
   repoIntel: RepoContext;
+  skills: AgentSkillsSource;
+  tokenizer: { count(text: string): number };
   runBus: RunBus;
 }
 
@@ -155,6 +163,10 @@ export class ReviewRunExecutor {
     runLog.info(`Starting review with agent "${agent.name}" (${agent.provider}/${agent.model})`);
 
     try {
+      // Before the provider: a review without its rules would look like a clean
+      // result, so a load error fails the run and costs no LLM call.
+      const skills = await this.loadSkills(workspaceId, agent.id, runLog);
+
       // Resolve the agent's LLM provider. (deps.llm throws if the provider
       // key is missing — caught below and persisted as a failed run.)
       const llm = await runLog.step(
@@ -197,6 +209,7 @@ export class ReviewRunExecutor {
         // Per-agent review strategy (configured in the Agent editor); falls back
         // to the studio default. single-pass = whole diff in one call.
         strategy: agent.strategy ?? REVIEW_STRATEGY,
+        ...(skills.blocks.length > 0 ? { skills: skills.blocks } : {}),
         // T1.3 — pass the callers digest only when we built one. assemblePrompt
         // omits the section when this is empty/undefined.
         ...(callersDigest ? { callers: callersDigest } : {}),
@@ -277,7 +290,7 @@ export class ReviewRunExecutor {
           findings: saved.findings.length,
           grounding,
         },
-        prompt_assembly: outcome.assembly,
+        prompt_assembly: { ...outcome.assembly, skills_tokens: skills.tokens },
         tool_calls: outcome.chunks.map((c) => ({
           tool: 'review_file',
           args: c.label,
@@ -321,6 +334,24 @@ export class ReviewRunExecutor {
       this.deps.runBus.complete(runId);
       throw err;
     }
+  }
+
+  /** The agent's enabled skills as prompt blocks, reported in the run log. */
+  private async loadSkills(
+    workspaceId: string,
+    agentId: string,
+    runLog: RunLogger,
+  ): Promise<{ blocks: string[]; tokens: number | null }> {
+    const skills = await this.deps.skills.enabledForAgent(workspaceId, agentId);
+    if (skills.length === 0) {
+      runLog.info('skills: none attached');
+      return { blocks: [], tokens: null };
+    }
+    const blocks = skills.map(formatSkill);
+    const tokens = this.deps.tokenizer.count(blocks.join('\n\n'));
+    const names = skills.map((s) => s.name).join(', ');
+    runLog.info(`skills: ${skills.length} attached (${tokens} tokens): ${names}`);
+    return { blocks, tokens };
   }
 
   /**
