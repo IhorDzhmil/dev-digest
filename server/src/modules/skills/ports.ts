@@ -15,6 +15,8 @@ export interface InsertSkill {
   source: SkillSource;
   body: string;
   enabled: boolean;
+  /** Distinct repo paths a skill was extracted from; null for hand-written skills. */
+  evidenceFiles?: string[];
 }
 
 export interface UpdateSkill {

@@ -41,6 +41,16 @@ promote it to AGENTS.md (Gotchas). Written by the `engineering-insights` skill
 **Lesson:** Every `POST /pulls/:id/review` creates a `multi_agent_runs` row, including a single-agent run, and links each `agent_runs` row to it via `multi_run_id`. Runs created before 0011 have `multi_run_id = NULL`. PR-list `cost_usd` sums the done runs of the newest such row, and that newest row counts even while it is still running.
 **Do:** For any "per review" aggregate (cost, M7 multi-agent view, `MultiAgentRun.total_cost_usd`), group by `multi_run_id`. Do not add a parallel batch id or group by `ran_at` proximity. Any new run-deletion path must also drop the `multi_agent_runs` row once it has no runs left.
 
+### 2026-12-21 — Workspace-wide "known rules" make integration tests order-dependent
+**Evidence:** `server/src/modules/conventions/service.ts` (`scan`, known rules from `listConventionSkillBodies`) · `server/test/conventions.it.test.ts` (AC-C3 creates a `type=convention` skill, AC-C9 later scans the same workspace) · `cd server && pnpm exec vitest run test/conventions.it.test.ts` → 11 pass; the AC-C9 test alone passes, the full file fails it.
+**Lesson:** A rule of any `type=convention` skill in the workspace is dropped from every later scan, so a test that expects a rule to survive depends on which skills earlier tests created in the same workspace.
+**Do:** When a test scans in a workspace shared with other tests, use a fresh workspace or rules that no earlier test put into a skill. Do not change the known-rules check to get around it.
+
+### 2026-12-21 — Non-uuid strings in a `uuid` column make Postgres throw, not return no rows
+**Evidence:** `server/src/modules/conventions/repository.ts` (`listByIds`, UUID filter) · `server/src/vendor/shared/contracts/knowledge.ts` (`CreateSkillFromConventions.convention_ids` is a plain string array)
+**Lesson:** The contract accepts any string for `convention_ids` (the contract test uses `'a'`). Passing `'a'` into `inArray(uuid column)` fails with a 500 from Postgres.
+**Do:** Filter ids that are not uuids before querying, so an invalid id becomes a 422 from the service, not a 500 from the database.
+
 ## Tool & Library Notes
 <!-- Dependency quirks; always include the version. -->
 ### 2026-12-15 — Raw `sum(integer)` / `array_agg` over a LEFT JOIN in Drizzle 0.45 + postgres-js 3.4: bigint strings and `[null]`
