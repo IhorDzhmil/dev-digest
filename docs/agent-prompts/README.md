@@ -141,3 +141,13 @@ model's `verdict`. Keep your severities honest and the gate behaves.
 - [ ] No JSON shape / markdown layout / alternate severity scale described in prose.
 - [ ] No "return at most N findings" quota.
 - [ ] File updated here **and** pushed to the agent (versioned).
+
+## Conventions extractor prompt (not a review agent)
+
+The conventions scan (`server/src/modules/conventions/prompt.ts`) is one structured
+call, not a reviewer agent, so it has no row in `agents`. Its system prompt asks for
+house rules with a verbatim snippet from a file the model was shown, and forbids rules
+a formatter or linter already enforces, and rules already known. The schema is the
+narrow `ConventionExtraction` (`rule`, `category`, `evidence_path`, `evidence_snippet`,
+`confidence`); the server checks the evidence and sets the line numbers. Files and known
+rules are wrapped in `<untrusted>` blocks, as in the reviewer prompt above.
