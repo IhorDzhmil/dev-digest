@@ -15,7 +15,10 @@ promote it to AGENTS.md (Gotchas). Written by the `engineering-insights` skill
 
 ## What Works
 <!-- Approaches and solutions that worked here, and why the obvious one didn't. -->
-_None yet._
+### 2026-12-21 — Opus writes the failing tests, Haiku implements: works, but spec lines without a test get narrowed
+**Evidence:** `docs/haiku-implementation-review.md` (C1, Summary) · 2 parallel Haiku agents on `server/specs/002-conventions.md` / `client/specs/002-conventions.md`: 0 fix rounds, all tests green; the one spec deviation (no "not indexed" key in `client/messages/en/conventions.json`) was a spec line no test checked.
+**Lesson:** With a detailed spec, failing tests written up front, and a required `SKILLS READ` block (rule + `file:line` per skill), Haiku produces correct, layer-clean code. It treats spec requirements that have no test as optional, though it says so in its report.
+**Do:** In an implementer prompt, list the spec requirements that no test covers ("also required, not tested: …"), ask for a spec-bullet → file map in the report, and still review the diff against the spec, not only the test results.
 
 ## What Doesn't Work
 <!-- Dead ends and antipatterns. Most often skipped, most valuable. -->

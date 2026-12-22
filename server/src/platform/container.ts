@@ -34,6 +34,9 @@ import { ConfigError } from './errors.js';
 import { DrizzleAgentsRepository } from '../modules/agents/repository.js';
 import { AgentsService } from '../modules/agents/service.js';
 import { DrizzleSkillsRepository } from '../modules/skills/repository.js';
+import { DrizzleConventionsRepository } from '../modules/conventions/repository.js';
+import { ConventionsService } from '../modules/conventions/service.js';
+import { checkoutFiles } from '../adapters/checkout/fs.js';
 import { SkillsService } from '../modules/skills/service.js';
 import { ZipArchiveReader } from '../adapters/archive/zip.js';
 import { DrizzleRepoRepository } from '../modules/repos/repository.js';
@@ -115,6 +118,7 @@ export class Container {
   private _repoService?: RepoService;
   private _reviewService?: ReviewService;
   private _skillsService?: SkillsService;
+  private _conventionsService?: ConventionsService;
   private _settingsService?: SettingsService;
   private _workspaceService?: WorkspaceService;
 
@@ -156,6 +160,16 @@ export class Container {
       skills: this.skillsRepo,
       archive: new ZipArchiveReader(),
       now: () => new Date(),
+    }));
+  }
+
+  get conventionsService(): ConventionsService {
+    return (this._conventionsService ??= new ConventionsService({
+      conventions: new DrizzleConventionsRepository(this.db),
+      repoIntel: this.repoIntel,
+      checkout: checkoutFiles,
+      llm: (provider) => this.llm(provider),
+      resolveModel: (workspaceId) => this.settingsService.resolveFeatureModel(workspaceId, 'conventions'),
     }));
   }
 
