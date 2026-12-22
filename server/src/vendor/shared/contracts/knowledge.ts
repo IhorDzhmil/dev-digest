@@ -134,7 +134,7 @@ export const Skill = z.object({
 export type Skill = z.infer<typeof Skill>;
 
 /** A skill in the list, with the number of agents it is linked to. */
-export const SkillListItem = Skill.extend({ agent_count: z.number().int() });
+export const SkillListItem = Skill.extend({ agents_count: z.number().int() });
 export type SkillListItem = z.infer<typeof SkillListItem>;
 
 /** One immutable body snapshot. A null message = the user gave no description. */

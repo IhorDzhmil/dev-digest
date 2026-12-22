@@ -15,7 +15,7 @@ import { MAX_BODY_BYTES } from './domain.js';
  *   DELETE /skills/:id                             → delete with links and versions
  *   GET    /skills/:id/agents                      → agents that use the skill
  *   GET    /skills/:id/versions                    → history, newest first
- *   POST   /skills/:id/versions/:version/restore   → old body as a new version
+ *   POST   /skills/:id/restore  { version }        → old body as a new version
  *   POST   /skills/import/preview                  → parse a file, save nothing
  */
 
@@ -50,9 +50,8 @@ const UpdateSkillBody = z.object({
   message: z.string().max(200).refine(noNul, 'Invalid character').optional(),
 });
 
-const VersionParams = z.object({
-  id: z.string().uuid(),
-  version: z.coerce.number().int().positive(),
+const RestoreBody = z.object({
+  version: z.number().int().positive(),
 });
 
 const ImportBody = z.object({
@@ -103,11 +102,11 @@ export default async function skillsRoutes(appBase: FastifyInstance) {
   });
 
   app.post(
-    '/skills/:id/versions/:version/restore',
-    { schema: { params: VersionParams } },
+    '/skills/:id/restore',
+    { schema: { params: IdParams, body: RestoreBody } },
     async (req) => {
       const { workspaceId } = await getContext(app.container, req);
-      return service.restore(workspaceId, req.params.id, req.params.version);
+      return service.restore(workspaceId, req.params.id, req.body.version);
     },
   );
 
