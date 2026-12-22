@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import type { AgentListItem } from "@devdigest/shared";
 import { renderSkills } from "@/test/skills";
 import { AgentsSidebar } from "./AgentsSidebar";
@@ -20,5 +20,15 @@ describe("AgentsSidebar", () => {
     );
     expect(screen.getByText("1 skill")).toBeInTheDocument();
     expect(screen.getByText("0 skills")).toBeInTheDocument();
+  });
+
+  it("Add calls onCreate at once, without a menu", () => {
+    const onCreate = vi.fn();
+    renderSkills(
+      <AgentsSidebar agents={[]} activeId="" onSelect={vi.fn()} onToggle={vi.fn()} onCreate={onCreate} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /add/i }));
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Create from scratch")).not.toBeInTheDocument();
   });
 });

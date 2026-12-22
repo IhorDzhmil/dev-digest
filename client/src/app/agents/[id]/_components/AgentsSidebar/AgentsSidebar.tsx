@@ -3,7 +3,7 @@
 
 import React from "react";
 import { useTranslations } from "next-intl";
-import { Button, Dropdown } from "@devdigest/ui";
+import { Button } from "@devdigest/ui";
 import type { AgentListItem } from "@devdigest/shared";
 import { AgentCard } from "../../../_components/AgentCard";
 import { s } from "./styles";
@@ -27,16 +27,9 @@ export function AgentsSidebar({
       <div style={s.header}>
         <div style={s.headerRow}>
           <h1 style={s.title}>{t("editor.listTitle")}</h1>
-          <Dropdown
-            width={210}
-            align="right"
-            trigger={
-              <Button kind="primary" size="sm" icon="Plus">
-                {t("editor.add")}
-              </Button>
-            }
-            items={[{ label: t("editor.createFromScratch"), icon: "Edit", onClick: onCreate }]}
-          />
+          <Button kind="primary" size="sm" icon="Plus" onClick={onCreate}>
+            {t("editor.add")}
+          </Button>
         </div>
       </div>
       <div style={s.list}>

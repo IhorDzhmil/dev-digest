@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 const SKILLS = [
-  makeSkill({ agent_count: 2 }),
+  makeSkill({ agent_count: 2, version: 3 }),
   makeSkill({ id: "s2", name: "flaky-tests", description: "Random order", source: "imported_file", enabled: false }),
 ];
 
@@ -28,7 +28,7 @@ describe("SkillsSidebar", () => {
   it("AC-S1/AC-S2: shows the cards, and a click opens the skill", async () => {
     const { onOpen } = setup();
     const first = await card("edge-cases");
-    for (const text of ["Check boundaries", "custom", "Manual", "2 agents"]) {
+    for (const text of ["Check boundaries", "custom", "Manual • v3", "2 agents"]) {
       expect(within(first).getByText(text)).toBeInTheDocument();
     }
     fireEvent.click(first);

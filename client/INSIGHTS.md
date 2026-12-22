@@ -32,6 +32,11 @@ _None yet._
 **Lesson:** two bugs were visible only in Chrome. Clearing `e.target.value` in the `onChange` of a file input makes it show "No file chosen" after a successful choice. A `wrap="off"` textarea over a coloured copy scrolled sideways and hid the line numbers.
 **Do:** to allow choosing the same file again, clear the value in `onClick`, not in `onChange`. For a textarea over a highlighted copy, give both layers the same font, padding, `white-space: pre-wrap` and `overflow-wrap`, and check in a browser that their `scrollHeight` is equal.
 
+### 2026-12-21 — Neutral `Badge` disappears on a card with a `--bg-hover` background
+**Evidence:** `client/src/vendor/ui/primitives/Badge.tsx:8` (`Badge`, default `bg = "var(--bg-hover)"`). Before this fix, the active card in `SkillCard/styles.ts` and `AgentCard/styles.ts` (`s.card`) also used `--bg-hover`. Both are `#242424` in the dark theme, so the `custom` type badge was invisible.
+**Lesson:** a `Badge` without `bg`, or with `bg: var(--bg-hover)`, has the same color as any surface painted `--bg-hover`. This includes hover and selected states, so the pill shape is lost.
+**Do:** don't use `--bg-hover` as a container background where neutral badges are shown. Selected cards now use `--accent-bg` with an `--accent` border. Put new selected or hover surfaces on a token other than `--bg-hover`.
+
 ## Tool & Library Notes
 <!-- Dependency quirks; always include the version. -->
 ### 2026-12-15 — React 19: `borderColor` / `borderWidth` are shorthands too, so don't mix them with `borderLeft*`

@@ -37,8 +37,9 @@ export function SkillCard({
       <div style={s.description}>{skill.description || t("card.noDescription")}</div>
       <div style={s.meta}>
         <SkillTypeBadge type={skill.type} />
-        <span style={s.muted}>{t(`source.${skill.source}`)}</span>
-        <span style={s.muted}>{t("card.agentCount", { count: skill.agent_count })}</span>
+        <Badge color="var(--text-secondary)" icon="Cpu">
+          {t("card.agentCount", { count: skill.agent_count })}
+        </Badge>
         {needsVetting(skill) && (
           <span title={t("card.vettingTitle")}>
             <Badge color="var(--warn)" bg="var(--warn-bg)" icon="AlertTriangle">
@@ -46,6 +47,9 @@ export function SkillCard({
             </Badge>
           </span>
         )}
+      </div>
+      <div style={s.origin}>
+        {t("card.origin", { source: t(`source.${skill.source}`), version: skill.version })}
       </div>
     </div>
   );

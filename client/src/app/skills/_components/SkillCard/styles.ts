@@ -7,8 +7,8 @@ export const s = {
     padding: 14,
     borderRadius: 8,
     cursor: "pointer",
-    border: "1px solid " + (active ? "var(--border-strong)" : "var(--border)"),
-    background: active ? "var(--bg-hover)" : "var(--bg-elevated)",
+    border: "1px solid " + (active ? "var(--accent)" : "var(--border)"),
+    background: active ? "var(--accent-bg)" : "var(--bg-elevated)",
     opacity: enabled ? 1 : 0.6,
     marginBottom: 10,
   }),
@@ -17,5 +17,5 @@ export const s = {
   actions: { display: "flex", alignItems: "center", gap: 4 } satisfies CSSProperties,
   description: { ...ellipsis, margin: "8px 0", fontSize: 13, color: "var(--text-muted)" } as CSSProperties,
   meta: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 } satisfies CSSProperties,
-  muted: { fontSize: 12, color: "var(--text-muted)" } satisfies CSSProperties,
+  origin: { marginTop: 8, fontSize: 12, color: "var(--text-muted)" } satisfies CSSProperties,
 } as const;

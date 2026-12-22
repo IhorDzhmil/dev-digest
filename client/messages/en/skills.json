@@ -25,6 +25,7 @@
   "card": {
     "noDescription": "No description",
     "agentCount": "{count, plural, one {# agent} other {# agents}}",
+    "origin": "{source} • v{version}",
     "delete": "Delete skill",
     "confirmDelete": "Delete skill \"{name}\"? {count, plural, =0 {No agent uses it.} one {# agent will lose it.} other {# agents will lose it.}} This cannot be undone.",
     "needsVetting": "needs vetting",

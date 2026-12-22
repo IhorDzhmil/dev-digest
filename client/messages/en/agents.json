@@ -33,8 +33,10 @@
       "descriptionPlaceholder": "What this agent reviews",
       "provider": "Provider",
       "model": "Model",
+      "modelSearch": "Search models…",
       "systemPrompt": "System prompt"
-    }
+    },
+    "modelEmptyHint": "No models loaded — set the {provider} API key in Settings → API Keys."
   },
   "editor": {
     "loadErrorTitle": "Couldn’t load this agent",
@@ -42,7 +44,6 @@
     "agentFallback": "Agent",
     "listTitle": "Agents",
     "add": "Add",
-    "createFromScratch": "Create from scratch",
     "disabled": "disabled",
     "runOnPr": "Run on a PR…",
     "tabs": {
