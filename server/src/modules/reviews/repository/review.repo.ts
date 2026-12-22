@@ -2,26 +2,14 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../../../db/client.js';
 import * as t from '../../../db/schema.js';
 import type { Finding } from '@devdigest/shared';
-import type { FindingRow, PullRow } from '../../../db/rows.js';
+import type { FindingRow } from '../../../db/rows.js';
+import type { InsertReview, ReviewDto, ReviewDtoFinding } from '../ports.js';
 
-export type ReviewRow = typeof t.reviews.$inferSelect;
+type ReviewRow = typeof t.reviews.$inferSelect;
 
 // ---- reviews + findings ---------------------------------------------------
 
-export async function insertReview(
-  db: Db,
-  values: {
-    workspaceId: string;
-    prId: string;
-    agentId: string | null;
-    runId: string | null;
-    kind: 'summary' | 'review';
-    verdict: string | null;
-    summary: string | null;
-    score: number | null;
-    model: string | null;
-  },
-): Promise<ReviewRow> {
+export async function insertReview(db: Db, values: InsertReview): Promise<ReviewRow> {
   const [row] = await db.insert(t.reviews).values(values).returning();
   return row!;
 }
@@ -58,7 +46,7 @@ export async function insertFindings(
 export async function reviewsForPull(
   db: Db,
   prId: string,
-): Promise<{ review: ReviewRow; findings: FindingRow[] }[]> {
+): Promise<ReviewDto[]> {
   const reviews = await db
     .select()
     .from(t.reviews)
@@ -67,15 +55,12 @@ export async function reviewsForPull(
   if (reviews.length === 0) return [];
   const ids = reviews.map((r) => r.id);
   const findings = await db.select().from(t.findings).where(inArray(t.findings.reviewId, ids));
-  return reviews.map((review) => ({
-    review,
-    findings: findings.filter((f) => f.reviewId === review.id),
-  }));
-}
-
-export async function getReview(db: Db, reviewId: string): Promise<ReviewRow | undefined> {
-  const [row] = await db.select().from(t.reviews).where(eq(t.reviews.id, reviewId));
-  return row;
+  return reviews.map((review) =>
+    reviewToDto(
+      review,
+      findings.filter((f) => f.reviewId === review.id),
+    ),
+  );
 }
 
 /** Delete a whole review (one agent's run) + its findings (cascade), scoped
@@ -94,50 +79,66 @@ export async function deleteReview(
 
 // ---- finding actions ------------------------------------------------------
 
-export async function getFinding(db: Db, findingId: string): Promise<FindingRow | undefined> {
-  const [row] = await db.select().from(t.findings).where(eq(t.findings.id, findingId));
-  return row;
-}
-
-/** Resolve workspace_id + pr_id for a finding (via review → pr). */
-export async function findingContext(
+export async function decideFinding(
   db: Db,
+  workspaceId: string,
   findingId: string,
-): Promise<{ finding: FindingRow; review: ReviewRow; pull: PullRow } | undefined> {
-  const finding = await getFinding(db, findingId);
-  if (!finding) return undefined;
-  const review = await getReview(db, finding.reviewId);
-  if (!review) return undefined;
-  const [pull] = await db
-    .select()
-    .from(t.pullRequests)
-    .where(eq(t.pullRequests.id, review.prId));
-  if (!pull) return undefined;
-  return { finding, review, pull };
-}
-
-export async function setFindingAccepted(
-  db: Db,
-  findingId: string,
-  at: Date | null,
-): Promise<FindingRow | undefined> {
+  decision: 'accept' | 'dismiss',
+  at: Date,
+): Promise<ReviewDtoFinding | undefined> {
+  const ownReviews = db
+    .select({ id: t.reviews.id })
+    .from(t.reviews)
+    .where(eq(t.reviews.workspaceId, workspaceId));
   const [row] = await db
     .update(t.findings)
-    .set({ acceptedAt: at, dismissedAt: null })
-    .where(eq(t.findings.id, findingId))
+    .set({
+      acceptedAt: decision === 'accept' ? at : null,
+      dismissedAt: decision === 'dismiss' ? at : null,
+    })
+    .where(and(eq(t.findings.id, findingId), inArray(t.findings.reviewId, ownReviews)))
     .returning();
-  return row;
+  return row && findingToDto(row);
 }
 
-export async function setFindingDismissed(
-  db: Db,
-  findingId: string,
-  at: Date | null,
-): Promise<FindingRow | undefined> {
-  const [row] = await db
-    .update(t.findings)
-    .set({ dismissedAt: at, acceptedAt: null })
-    .where(eq(t.findings.id, findingId))
-    .returning();
-  return row;
+// ---- row → DTO --------------------------------------------------------------
+
+function findingToDto(row: FindingRow): ReviewDtoFinding {
+  return {
+    id: row.id,
+    severity: row.severity as Finding['severity'],
+    category: row.category as Finding['category'],
+    title: row.title,
+    file: row.file,
+    start_line: row.startLine,
+    end_line: row.endLine,
+    rationale: row.rationale,
+    suggestion: row.suggestion ?? null,
+    confidence: row.confidence,
+    kind: (row.kind as Finding['kind']) ?? 'finding',
+    trifecta_components: (row.trifectaComponents as Finding['trifecta_components']) ?? null,
+    evidence: null,
+    review_id: row.reviewId,
+    accepted_at: row.acceptedAt?.toISOString() ?? null,
+    dismissed_at: row.dismissedAt?.toISOString() ?? null,
+  };
+}
+
+export function reviewToDto(
+  review: ReviewRow,
+  findings: FindingRow[],
+): ReviewDto {
+  return {
+    id: review.id,
+    pr_id: review.prId,
+    agent_id: review.agentId,
+    run_id: review.runId,
+    kind: review.kind as 'summary' | 'review',
+    verdict: review.verdict,
+    summary: review.summary,
+    score: review.score,
+    model: review.model,
+    created_at: review.createdAt.toISOString(),
+    findings: findings.map(findingToDto),
+  };
 }

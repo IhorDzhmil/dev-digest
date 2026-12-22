@@ -1,7 +1,9 @@
 {
   "card": {
     "noDescription": "No description",
-    "skillCount": "{count} skills"
+    "skillCount": "{count, plural, one {# skill} other {# skills}}",
+    "delete": "Delete agent",
+    "confirmDelete": "Delete agent \"{name}\"? This cannot be undone."
   },
   "list": {
     "breadcrumbLab": "Skills Lab",
@@ -31,8 +33,10 @@
       "descriptionPlaceholder": "What this agent reviews",
       "provider": "Provider",
       "model": "Model",
+      "modelSearch": "Search models…",
       "systemPrompt": "System prompt"
-    }
+    },
+    "modelEmptyHint": "No models loaded — set the {provider} API key in Settings → API Keys."
   },
   "editor": {
     "loadErrorTitle": "Couldn’t load this agent",
@@ -40,7 +44,6 @@
     "agentFallback": "Agent",
     "listTitle": "Agents",
     "add": "Add",
-    "createFromScratch": "Create from scratch",
     "disabled": "disabled",
     "runOnPr": "Run on a PR…",
     "tabs": {
@@ -91,7 +94,14 @@
     "title": "Skills",
     "enabledCount": "{linked} of {total} enabled",
     "filterPlaceholder": "Filter skills…",
-    "orderHint": "Order matters — earlier skills appear earlier in the assembled prompt. Toggle to attach."
+    "orderHint": "Order matters — earlier skills appear earlier in the assembled prompt. Drag to reorder, or focus a handle and use the arrow keys.",
+    "orderFiltered": "Clear the filter to change the order.",
+    "reorder": "Reorder {name}",
+    "disabled": "disabled",
+    "disabledHint": "Switched off on the Skills page, so it is not sent to the agent.",
+    "empty": "No skills yet. Create one on the Skills page.",
+    "noMatch": "No skills match the filter.",
+    "loadError": "Could not load skills."
   },
   "mount": {
     "body": "Mount point for {owner}. The Agent Editor shell + tab routing are wired by A2 — {owner} renders this tab."

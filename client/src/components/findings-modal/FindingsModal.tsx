@@ -4,7 +4,7 @@ import React from "react";
 import { useTranslations } from "next-intl";
 import { Modal, Icon, SEV, CategoryTag, Skeleton } from "@devdigest/ui";
 import type { FindingRecord } from "@devdigest/shared";
-import { SEVERITY_ORDER } from "@/app/repos/[repoId]/pulls/[number]/_components/FindingsPanel/constants";
+import { SEVERITY_ORDER } from "@/lib/severity";
 import { s } from "./styles";
 
 export type FindingsModalItem = { finding: FindingRecord; agentName: string | null };
@@ -72,7 +72,7 @@ export function FindingsModal({
                 </div>
                 <div style={s.meta}>
                   <span className="mono">{`${f.file}:${f.start_line}`}</span>
-                  <span>{`${Math.round(f.confidence * 100)}% conf`}</span>
+                  <span>{t("findingsModal.confidence", { percent: Math.round(f.confidence * 100) })}</span>
                   {agentName ? <span style={s.agent}>{agentName}</span> : null}
                 </div>
                 <div style={s.description} title={f.rationale}>

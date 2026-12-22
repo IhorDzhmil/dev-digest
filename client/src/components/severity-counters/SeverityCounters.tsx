@@ -4,9 +4,9 @@ import React from "react";
 import { useTranslations } from "next-intl";
 import { Icon, SEV } from "@devdigest/ui";
 import { s } from "./styles";
+import type { SeverityCounts, SeverityLevel } from "./types";
 
-type Level = "CRITICAL" | "WARNING" | "SUGGESTION";
-const LEVELS: Level[] = ["CRITICAL", "WARNING", "SUGGESTION"];
+const LEVELS: SeverityLevel[] = ["CRITICAL", "WARNING", "SUGGESTION"];
 
 export function SeverityCounters({
   counts,
@@ -15,10 +15,10 @@ export function SeverityCounters({
   onSelect,
   onClick,
 }: {
-  counts: Record<Level, number>;
+  counts: SeverityCounts;
   variant: "compact" | "interactive";
-  active?: Level | null;
-  onSelect?: (s: Level) => void;
+  active?: SeverityLevel | null;
+  onSelect?: (s: SeverityLevel) => void;
   /** Compact variant only: renders the whole block as one button (e.g. opens a modal). */
   onClick?: () => void;
 }) {

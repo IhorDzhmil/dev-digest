@@ -16,6 +16,14 @@ import { LocalNoAuthProvider } from '../adapters/auth/local.js';
 import { OctokitGitHubClient } from '../adapters/github/octokit.js';
 import { SimpleGitClient } from '../adapters/git/simple-git.js';
 import { RipgrepCodeIndex } from '../adapters/codeindex/ripgrep.js';
+import { extractCrons, extractEndpoints } from '../adapters/codeindex/extract.js';
+import {
+  langForFile,
+  parseImports,
+  parseInvocationHeads,
+  parseReferences,
+  parseSymbols,
+} from '../adapters/astgrep/index.js';
 import { OpenAIProvider } from '../adapters/llm/openai.js';
 import { AnthropicProvider } from '../adapters/llm/anthropic.js';
 import { OpenAIEmbedder } from '../adapters/embedder/openai.js';
@@ -23,12 +31,38 @@ import { OpenRouterProvider } from '@devdigest/reviewer-core';
 import { estimateCost } from '../adapters/llm/pricing.js';
 import { PriceBook } from './price-book.js';
 import { ConfigError } from './errors.js';
-import { AgentsRepository } from '../modules/agents/repository.js';
-import { ReviewRepository } from '../modules/reviews/repository.js';
+import { DrizzleAgentsRepository } from '../modules/agents/repository.js';
+import { AgentsService } from '../modules/agents/service.js';
+import { DrizzleSkillsRepository } from '../modules/skills/repository.js';
+import { SkillsService } from '../modules/skills/service.js';
+import { ZipArchiveReader } from '../adapters/archive/zip.js';
+import { DrizzleRepoRepository } from '../modules/repos/repository.js';
+import { RepoService } from '../modules/repos/service.js';
+import { DrizzleReviewRepository } from '../modules/reviews/repository.js';
+import { ReviewService } from '../modules/reviews/service.js';
+import { DrizzlePullsRepository } from '../modules/pulls/repository.js';
+import { PullsService } from '../modules/pulls/service.js';
+import { DrizzleSettingsRepository } from '../modules/settings/repository.js';
+import { SettingsService } from '../modules/settings/service.js';
+import { DrizzleWorkspaceRepository } from '../modules/workspace/repository.js';
+import { WorkspaceService } from '../modules/workspace/service.js';
 import type { RepoIntel } from '../modules/repo-intel/types.js';
+import type { CodeParser } from '../modules/repo-intel/ports.js';
+import { DrizzleRepoIntelRepository } from '../modules/repo-intel/repository.js';
 import { RepoIntelService } from '../modules/repo-intel/service.js';
 import { type DepGraph, DepCruiseGraph } from '../adapters/depgraph/index.js';
 import { type Tokenizer, TiktokenTokenizer } from '../adapters/tokenizer/index.js';
+
+/** In-process source parsers behind the repo-intel `CodeParser` port. */
+export const codeParser: CodeParser = {
+  supports: (file) => langForFile(file) !== null,
+  parseSymbols,
+  parseReferences,
+  parseImports,
+  parseInvocationHeads,
+  extractEndpoints,
+  extractCrons,
+};
 
 /**
  * DI container. One per app instance. Holds config, db, the JobRunner,
@@ -67,15 +101,22 @@ export class Container {
   private _embedder?: Embedder;
   private llmCache = new Map<string, LLMProvider>();
 
-  // Shared repositories for cross-cutting entities (agents, reviews/pulls,
-  // runs). Constructed here, in the composition root, so consuming modules use
-  // `container.agentsRepo` instead of reaching into another module's folder.
-  private _agentsRepo?: AgentsRepository;
-  private _reviewRepo?: ReviewRepository;
-  private _repoIntel?: RepoIntel;
+  // Shared repository: agents are managed by one module and run by another.
+  private _agentsRepo?: DrizzleAgentsRepository;
+  private _skillsRepo?: DrizzleSkillsRepository;
   private _depgraph?: DepGraph;
   private _tokenizer?: Tokenizer;
   private _priceBook?: PriceBook;
+
+  // Use cases, one service per module. Routes call these.
+  private _agentsService?: AgentsService;
+  private _pullsService?: PullsService;
+  private _repoIntelService?: RepoIntelService;
+  private _repoService?: RepoService;
+  private _reviewService?: ReviewService;
+  private _skillsService?: SkillsService;
+  private _settingsService?: SettingsService;
+  private _workspaceService?: WorkspaceService;
 
   constructor(config: AppConfig, db: Db, private overrides: ContainerOverrides = {}) {
     this.config = config;
@@ -94,12 +135,74 @@ export class Container {
     return this._git;
   }
 
-  get agentsRepo(): AgentsRepository {
-    return (this._agentsRepo ??= new AgentsRepository(this.db));
+  get agentsRepo(): DrizzleAgentsRepository {
+    return (this._agentsRepo ??= new DrizzleAgentsRepository(this.db));
   }
 
-  get reviewRepo(): ReviewRepository {
-    return (this._reviewRepo ??= new ReviewRepository(this.db));
+  get agentsService(): AgentsService {
+    return (this._agentsService ??= new AgentsService({
+      agents: this.agentsRepo,
+      skills: this.skillsRepo,
+      llm: (provider) => this.llm(provider),
+    }));
+  }
+
+  get skillsRepo(): DrizzleSkillsRepository {
+    return (this._skillsRepo ??= new DrizzleSkillsRepository(this.db));
+  }
+
+  get skillsService(): SkillsService {
+    return (this._skillsService ??= new SkillsService({
+      skills: this.skillsRepo,
+      archive: new ZipArchiveReader(),
+      now: () => new Date(),
+    }));
+  }
+
+  get repoService(): RepoService {
+    return (this._repoService ??= new RepoService({
+      repos: new DrizzleRepoRepository(this.db),
+      git: this.git,
+      jobs: this.jobs,
+    }));
+  }
+
+  get reviewService(): ReviewService {
+    return (this._reviewService ??= new ReviewService({
+      reviews: new DrizzleReviewRepository(this.db),
+      agents: this.agentsRepo,
+      git: this.git,
+      llm: (provider) => this.llm(provider),
+      repoIntel: this.repoIntel,
+      skills: this.skillsRepo,
+      tokenizer: this.tokenizer,
+      runBus: this.runBus,
+    }));
+  }
+
+  get pullsService(): PullsService {
+    return (this._pullsService ??= new PullsService({
+      pulls: new DrizzlePullsRepository(this.db),
+      github: () => this.github(),
+      now: () => new Date(),
+    }));
+  }
+
+  get settingsService(): SettingsService {
+    return (this._settingsService ??= new SettingsService({
+      repository: new DrizzleSettingsRepository(this.db),
+      secrets: this.secrets,
+      github: async (key) => (key ? this.githubWithToken(key) : this.github()),
+      llm: (provider, key) => (key ? this.llmWithKey(provider, key) : this.llm(provider)),
+      onSecretsChanged: () => this.invalidateSecretCaches(),
+    }));
+  }
+
+  get workspaceService(): WorkspaceService {
+    return (this._workspaceService ??= new WorkspaceService({
+      repository: new DrizzleWorkspaceRepository(this.db),
+      cloneDir: this.config.cloneDir,
+    }));
   }
 
   get codeIndex(): CodeIndex {
@@ -114,9 +217,21 @@ export class Container {
    * Tests inject a mock via `ContainerOverrides.repoIntel`.
    */
   get repoIntel(): RepoIntel {
-    if (this.overrides.repoIntel) return this.overrides.repoIntel;
-    this._repoIntel ??= new RepoIntelService(this);
-    return this._repoIntel;
+    return this.overrides.repoIntel ?? this.repoIntelService;
+  }
+
+  /** The indexer behind the facade: job handlers and manual resync. */
+  get repoIntelService(): RepoIntelService {
+    return (this._repoIntelService ??= new RepoIntelService({
+      repository: new DrizzleRepoIntelRepository(this.db),
+      git: this.git,
+      codeIndex: this.codeIndex,
+      parser: codeParser,
+      depgraph: this.depgraph,
+      tokenizer: this.tokenizer,
+      jobs: this.jobs,
+      enabled: this.config.repoIntelEnabled,
+    }));
   }
 
   /** Import-graph builder (dependency-cruiser). T3 indexer pipeline only. */

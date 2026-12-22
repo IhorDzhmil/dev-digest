@@ -263,6 +263,48 @@ d('A2 reviews + agents (Testcontainers pg)', () => {
     await app.close();
   });
 
+  it('run routes answer 404 for a run of another workspace and leave it untouched', async () => {
+    const app = await appWith(REVIEW_FIXTURE);
+    const db = pg.handle.db;
+    const [other] = await db.insert(t.workspaces).values({ name: 'other-ws' }).returning();
+    const { pr } = await setupRepoAndPr(db, other!.id);
+    const [run] = await db
+      .insert(t.agentRuns)
+      .values({ workspaceId: other!.id, prId: pr.id, status: 'running', source: 'local' })
+      .returning();
+    const trace = { log: ['secret'] } as unknown as typeof t.runTraces.$inferInsert.trace;
+    await db.insert(t.runTraces).values({ runId: run!.id, trace });
+
+    const cancel = await app.inject({ method: 'POST', url: `/runs/${run!.id}/cancel` });
+    const traceRes = await app.inject({ method: 'GET', url: `/runs/${run!.id}/trace` });
+    const events = await app.inject({ method: 'GET', url: `/runs/${run!.id}/events` });
+    expect([cancel.statusCode, traceRes.statusCode, events.statusCode]).toEqual([404, 404, 404]);
+
+    const [after] = await db.select().from(t.agentRuns).where(eq(t.agentRuns.id, run!.id));
+    expect(after!.status).toBe('running');
+    await app.close();
+  });
+
+  it('cancelling a finished run is a no-op, an unknown run is 404', async () => {
+    const app = await appWith(REVIEW_FIXTURE);
+    const db = pg.handle.db;
+    const { pr } = await setupRepoAndPr(db, workspaceId);
+    const [run] = await db
+      .insert(t.agentRuns)
+      .values({ workspaceId, prId: pr.id, status: 'done', source: 'local' })
+      .returning();
+
+    const finished = await app.inject({ method: 'POST', url: `/runs/${run!.id}/cancel` });
+    expect(finished.statusCode).toBe(200);
+    const [after] = await db.select().from(t.agentRuns).where(eq(t.agentRuns.id, run!.id));
+    expect(after!.status).toBe('done');
+
+    const unknown = '00000000-0000-4000-8000-000000000000';
+    const missing = await app.inject({ method: 'POST', url: `/runs/${unknown}/cancel` });
+    expect(missing.statusCode).toBe(404);
+    await app.close();
+  });
+
   it('SSE: /runs/:id/events streams events and completes', async () => {
     const app = await appWith(REVIEW_FIXTURE);
     const { pr } = await setupRepoAndPr(pg.handle.db, workspaceId);

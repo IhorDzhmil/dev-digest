@@ -1,6 +1,18 @@
 import type { Db } from '../../db/client.js';
-import * as t from '../../db/schema.js';
 import type { Finding, Intent, RunSummary, RunTrace } from '@devdigest/shared';
+import type {
+  ActiveRun,
+  InsertReview,
+  ReviewDto,
+  ReviewDtoFinding,
+  ReviewPull,
+  ReviewRepoRef,
+  ReviewRepository,
+  RunCompletion,
+} from './ports.js';
+import * as reviewRepo from './repository/review.repo.js';
+import * as runRepo from './repository/run.repo.js';
+import * as pullRepo from './repository/pull.repo.js';
 
 /**
  * A2 — review data-access. The ONLY layer touching the DB for the review
@@ -13,59 +25,28 @@ import type { Finding, Intent, RunSummary, RunTrace } from '@devdigest/shared';
  * composes them so its public API stays identical.
  */
 
-import type { FindingRow, PullRow } from '../../db/rows.js';
-export type { FindingRow, PullRow };
-
-export type ReviewRow = typeof t.reviews.$inferSelect;
-
-import * as reviewRepo from './repository/review.repo.js';
-import * as runRepo from './repository/run.repo.js';
-import * as pullRepo from './repository/pull.repo.js';
-
-export class ReviewRepository {
+export class DrizzleReviewRepository implements ReviewRepository {
   constructor(private db: Db) {}
 
   // ---- PR lookup (workspace-scoped) --------------------------------------
 
-  getPull(workspaceId: string, prId: string): Promise<PullRow | undefined> {
+  getPull(workspaceId: string, prId: string): Promise<ReviewPull | undefined> {
     return pullRepo.getPull(this.db, workspaceId, prId);
   }
 
-  getRepo(repoId: string): Promise<typeof t.repos.$inferSelect | undefined> {
-    return pullRepo.getRepo(this.db, repoId);
+  getRepo(workspaceId: string, repoId: string): Promise<ReviewRepoRef | undefined> {
+    return pullRepo.getRepo(this.db, workspaceId, repoId);
   }
 
-  getPrFiles(prId: string): Promise<(typeof t.prFiles.$inferSelect)[]> {
-    return pullRepo.getPrFiles(this.db, prId);
+  getPatches(prId: string): Promise<{ path: string; patch: string | null }[]> {
+    return pullRepo.getPatches(this.db, prId);
   }
 
   // ---- reviews + findings -------------------------------------------------
 
-  insertReview(values: {
-    workspaceId: string;
-    prId: string;
-    agentId: string | null;
-    runId: string | null;
-    kind: 'summary' | 'review';
-    verdict: string | null;
-    summary: string | null;
-    score: number | null;
-    model: string | null;
-  }): Promise<ReviewRow> {
-    return reviewRepo.insertReview(this.db, values);
-  }
-
-  insertFindings(reviewId: string, findings: Finding[]): Promise<FindingRow[]> {
-    return reviewRepo.insertFindings(this.db, reviewId, findings);
-  }
-
   /** Reviews for a PR (newest first), each with its findings. */
-  reviewsForPull(prId: string): Promise<{ review: ReviewRow; findings: FindingRow[] }[]> {
+  reviewsForPull(prId: string): Promise<ReviewDto[]> {
     return reviewRepo.reviewsForPull(this.db, prId);
-  }
-
-  getReview(reviewId: string): Promise<ReviewRow | undefined> {
-    return reviewRepo.getReview(this.db, reviewId);
   }
 
   /** In-flight runs for a PR (status='running') — the server-side source of
@@ -73,7 +54,7 @@ export class ReviewRepository {
   activeRunsForPull(
     workspaceId: string,
     prId: string,
-  ): Promise<{ run_id: string; agent_id: string | null; agent_name: string | null; ran_at: string | null }[]> {
+  ): Promise<ActiveRun[]> {
     return runRepo.activeRunsForPull(this.db, workspaceId, prId);
   }
 
@@ -87,9 +68,13 @@ export class ReviewRepository {
     return runRepo.deleteAgentRun(this.db, workspaceId, runId);
   }
 
+  runExists(workspaceId: string, runId: string): Promise<boolean> {
+    return runRepo.runExists(this.db, workspaceId, runId);
+  }
+
   /** Mark a still-running run as cancelled (no-op if it already finished). */
-  cancelRunIfRunning(runId: string): Promise<boolean> {
-    return runRepo.cancelRunIfRunning(this.db, runId);
+  cancelRunIfRunning(workspaceId: string, runId: string): Promise<boolean> {
+    return runRepo.cancelRunIfRunning(this.db, workspaceId, runId);
   }
 
   /** On boot: any run still 'running' is orphaned (its process died / restarted),
@@ -106,23 +91,13 @@ export class ReviewRepository {
 
   // ---- finding actions ----------------------------------------------------
 
-  getFinding(findingId: string): Promise<FindingRow | undefined> {
-    return reviewRepo.getFinding(this.db, findingId);
-  }
-
-  /** Resolve workspace_id + pr_id for a finding (via review → pr). */
-  findingContext(
+  decideFinding(
+    workspaceId: string,
     findingId: string,
-  ): Promise<{ finding: FindingRow; review: ReviewRow; pull: PullRow } | undefined> {
-    return reviewRepo.findingContext(this.db, findingId);
-  }
-
-  setFindingAccepted(findingId: string, at: Date | null): Promise<FindingRow | undefined> {
-    return reviewRepo.setFindingAccepted(this.db, findingId, at);
-  }
-
-  setFindingDismissed(findingId: string, at: Date | null): Promise<FindingRow | undefined> {
-    return reviewRepo.setFindingDismissed(this.db, findingId, at);
+    decision: 'accept' | 'dismiss',
+    at: Date,
+  ): Promise<ReviewDtoFinding | undefined> {
+    return reviewRepo.decideFinding(this.db, workspaceId, findingId, decision, at);
   }
 
   // ---- intent -------------------------------------------------------------
@@ -137,52 +112,37 @@ export class ReviewRepository {
 
   // ---- observability: agent_runs + run_traces ----------------------------
 
-  /** Create a multi_agent_runs row (= one review); returns its id. */
-  createMultiAgentRun(values: { workspaceId: string; prId: string }): Promise<string> {
-    return runRepo.createMultiAgentRun(this.db, values);
-  }
-
-  /** Create an agent_runs row in `running` state; returns its id (= the runId). */
-  createAgentRun(values: {
+  /** Start one review: the batch row and a `running` row per agent, all or nothing. */
+  startReviewRuns(values: {
     workspaceId: string;
-    agentId: string | null;
     prId: string;
-    provider: string | null;
-    model: string | null;
-    multiRunId?: string | null;
-  }): Promise<string> {
-    return runRepo.createAgentRun(this.db, values);
+    agents: { id: string; provider: string; model: string }[];
+  }): Promise<string[]> {
+    return runRepo.startReviewRuns(this.db, values);
   }
 
-  completeAgentRun(
-    runId: string,
-    values: {
-      status: 'done' | 'failed' | 'cancelled';
-      durationMs: number;
-      tokensIn: number;
-      tokensOut: number;
-      findingsCount: number;
-      grounding: string;
-      /** Review score (0-100); null on failed/cancelled runs. */
-      score?: number | null;
-      /** Findings that tripped the agent's gate; 0 on failed/cancelled runs. */
-      blockers?: number | null;
-      /** Failure reason (status='failed') / cancellation note. Null clears it. */
-      error?: string | null;
-      /** Total LLM cost in USD; null when unknown (failed/cancelled runs). */
-      costUsd?: number | null;
-      /** Kept findings per severity; null on failed/cancelled runs. */
-      criticalCount?: number | null;
-      warningCount?: number | null;
-      suggestionCount?: number | null;
-    },
-  ): Promise<void> {
+  completeAgentRun(runId: string, values: RunCompletion): Promise<void> {
     return runRepo.completeAgentRun(this.db, runId, values);
   }
 
-  /** Record the head SHA a review ran against (PR-list freshness derivation). */
-  markReviewed(prId: string, sha: string): Promise<void> {
-    return pullRepo.markReviewed(this.db, prId, sha);
+  /**
+   * Save a finished review in one transaction: the review, its findings, the
+   * reviewed commit on the PR and the run's final state.
+   */
+  saveCompletedReview(values: {
+    review: InsertReview;
+    findings: Finding[];
+    reviewedSha: string;
+    runId: string;
+    completion: RunCompletion;
+  }): Promise<ReviewDto> {
+    return this.db.transaction(async (tx) => {
+      const review = await reviewRepo.insertReview(tx, values.review);
+      const findings = await reviewRepo.insertFindings(tx, review.id, values.findings);
+      await pullRepo.markReviewed(tx, values.review.prId, values.reviewedSha);
+      await runRepo.completeAgentRun(tx, values.runId, values.completion);
+      return reviewRepo.reviewToDto(review, findings);
+    });
   }
 
   /** Persist the WHOLE run log as ONE document. PK = runId → agent_runs. */
@@ -190,7 +150,7 @@ export class ReviewRepository {
     return runRepo.saveRunTrace(this.db, runId, trace);
   }
 
-  getRunTrace(runId: string): Promise<RunTrace | undefined> {
-    return runRepo.getRunTrace(this.db, runId);
+  getRunTrace(workspaceId: string, runId: string): Promise<RunTrace | undefined> {
+    return runRepo.getRunTrace(this.db, workspaceId, runId);
   }
 }

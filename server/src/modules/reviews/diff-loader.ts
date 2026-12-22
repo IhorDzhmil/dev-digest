@@ -1,8 +1,6 @@
-import type { Container } from '../../platform/container.js';
-import type { UnifiedDiff } from '@devdigest/shared';
-import { parseUnifiedDiff } from '../../adapters/git/diff-parser.js';
-import * as schema from '../../db/schema.js';
-import type { ReviewRepository, PullRow } from './repository.js';
+import type { GitClient, UnifiedDiff } from '@devdigest/shared';
+import { parseUnifiedDiff } from '../../platform/diff-parser.js';
+import type { ReviewPull, ReviewRepoRef, ReviewRepository } from './ports.js';
 
 /**
  * Load the unified diff for a PR. Prefers a real `git diff base...head`; falls
@@ -10,28 +8,23 @@ import type { ReviewRepository, PullRow } from './repository.js';
  * patches (so the reviewer works even before a clone completes / in tests).
  */
 export async function loadDiff(
-  container: Container,
-  repo: ReviewRepository,
-  workspaceId: string,
-  pull: PullRow,
-  repoRow: typeof schema.repos.$inferSelect,
+  git: Pick<GitClient, 'diff'>,
+  reviews: ReviewRepository,
+  pull: ReviewPull,
+  repo: ReviewRepoRef,
 ): Promise<UnifiedDiff> {
   try {
-    const diff = await container.git.diff(
-      { owner: repoRow.owner, name: repoRow.name },
-      pull.base,
-      pull.headSha,
-    );
+    const diff = await git.diff({ owner: repo.owner, name: repo.name }, pull.base, pull.headSha);
     if (diff.files.length > 0) return diff;
   } catch {
     /* fall through to pr_files reconstruction */
   }
-  return diffFromPrFiles(repo, pull.id);
+  return diffFromPatches(reviews, pull.id);
 }
 
 /** Reconstruct a UnifiedDiff from persisted pr_files patches. */
-export async function diffFromPrFiles(repo: ReviewRepository, prId: string): Promise<UnifiedDiff> {
-  const files = await repo.getPrFiles(prId);
+async function diffFromPatches(reviews: ReviewRepository, prId: string): Promise<UnifiedDiff> {
+  const files = await reviews.getPatches(prId);
   const parts: string[] = [];
   for (const f of files) {
     if (!f.patch) continue;

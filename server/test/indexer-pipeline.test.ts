@@ -13,7 +13,7 @@
  *       * normal slice              → delete + reparse + upsert
  *       * over-threshold diff       → delegates to full
  *
- * Full-DB persistence is covered by integration.test.ts (Docker-gated).
+ * Full-DB persistence is covered by repo-intel-atomic-index.it.test.ts.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -21,10 +21,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runFullIndex } from '../src/modules/repo-intel/pipeline/full.js';
 import { runIncremental } from '../src/modules/repo-intel/pipeline/incremental.js';
-import type { RepoIntelRepository } from '../src/modules/repo-intel/repository.js';
+import type {
+  FullIndexWrite,
+  IndexPatch,
+  IndexerReferenceRow,
+  IndexerSymbolRow,
+  IndexerDeps,
+  RepoIntelRepository,
+} from '../src/modules/repo-intel/ports.js';
 import { INDEXER_VERSION } from '../src/modules/repo-intel/constants.js';
 import type { IndexState } from '../src/modules/repo-intel/types.js';
-import type { Container } from '../src/platform/container.js';
+import { codeParser } from '../src/platform/container.js';
 
 // ---------------------------------------------------------------------------
 // In-memory repository stub — matches RepoIntelRepository's surface.
@@ -41,33 +48,23 @@ function makeRepoStub(opts: {
   basics: RepoBasics | null;
   initialState?: IndexState | null;
 }) {
-  const symbols: unknown[] = [];
-  const references: unknown[] = [];
+  const symbols: IndexerSymbolRow[] = [];
+  const references: IndexerReferenceRow[] = [];
   let state: IndexState | null = opts.initialState ?? null;
 
   const stub = {
     getRepoBasics: async () => opts.basics,
     tryGetIndexState: async () => state,
-    deleteAllForRepo: async () => {
-      symbols.length = 0;
-      references.length = 0;
+    replaceIndex: async (_repoId: string, index: FullIndexWrite) => {
+      symbols.splice(0, symbols.length, ...index.symbols);
+      references.splice(0, references.length, ...index.references);
     },
-    deleteForFiles: async (_repoId: string, paths: string[]) => {
-      const set = new Set(paths);
-      for (let i = symbols.length - 1; i >= 0; i--) {
-        if (set.has((symbols[i] as { path: string }).path)) symbols.splice(i, 1);
-      }
-      for (let i = references.length - 1; i >= 0; i--) {
-        if (set.has((references[i] as { fromPath: string }).fromPath)) {
-          references.splice(i, 1);
-        }
-      }
-    },
-    insertSymbols: async (rows: unknown[]) => {
-      symbols.push(...rows);
-    },
-    insertReferences: async (rows: unknown[]) => {
-      references.push(...rows);
+    patchIndex: async (_repoId: string, patch: IndexPatch) => {
+      const files = new Set(patch.files);
+      const keptSymbols = symbols.filter((s) => !files.has(s.path));
+      const keptReferences = references.filter((r) => !files.has(r.fromPath));
+      symbols.splice(0, symbols.length, ...keptSymbols, ...patch.symbols);
+      references.splice(0, references.length, ...keptReferences, ...patch.references);
     },
     upsertIndexState: async (s: {
       repoId: string;
@@ -97,20 +94,12 @@ function makeRepoStub(opts: {
     advanceSha: async (_id: string, sha: string) => {
       if (state) state = { ...state, lastIndexedSha: sha, updatedAt: new Date() };
     },
-    // T3 writes/reads — no-op/in-memory; persistence is covered by integration.
-    replaceEdges: async () => {},
-    replaceFileRank: async () => {},
-    replaceFileFacts: async () => {},
-    patchFileFacts: async () => {},
-    resolveReferences: async () => {},
     getRepoMapCandidates: async () => [],
     deleteRepoMapCache: async () => {},
     putRepoMapCache: async () => {},
   };
 
-  // The pipeline calls these via the typed repository; the stub satisfies the
-  // structural shape. `unknown as` keeps the test isolated from the class's
-  // private fields without leaking type-erased anys into the pipeline code.
+  // Only the methods the pipelines call; any other call fails loudly.
   return {
     repo: stub as unknown as RepoIntelRepository,
     symbols,
@@ -119,22 +108,17 @@ function makeRepoStub(opts: {
   };
 }
 
-// Minimal Container — only the fields the pipeline reads.
-interface MiniGit {
-  currentHead: () => Promise<string>;
-  diffNameOnly: (
-    ref: { owner: string; name: string },
-    base: string,
-    head: string,
-  ) => Promise<string[]>;
-}
-function makeContainer(git: MiniGit): Container {
+type Repository = ReturnType<typeof makeRepoStub>['repo'];
+
+function makeDeps(repository: Repository, git: IndexerDeps['git']): IndexerDeps {
   return {
+    repository,
     git,
-    // T3 adapters — stubbed: empty graph (rank degrades to flat) + char/4 tokens.
+    parser: codeParser,
+    // Empty graph (rank degrades to flat) + char/4 tokens.
     depgraph: { buildEdges: async () => [] },
     tokenizer: { count: (text: string) => Math.ceil(text.length / 4) },
-  } as unknown as Container;
+  };
 }
 
 async function writeFileAt(root: string, rel: string, contents: string): Promise<void> {
@@ -175,12 +159,12 @@ describe('runFullIndex', () => {
     const stub = makeRepoStub({
       basics: { id: 'r1', owner: 'acme', name: 'app', clonePath: root },
     });
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => 'sha-head',
       diffNameOnly: async () => [],
     });
 
-    const result = await runFullIndex(container, stub.repo, { repoId: 'r1' });
+    const result = await runFullIndex(deps, { repoId: 'r1' });
 
     // Clean pass (no soft-budget / graph failure / parse errors) → 'full' (T3).
     expect(result.status).toBe('full');
@@ -210,12 +194,12 @@ describe('runFullIndex', () => {
     const stub = makeRepoStub({
       basics: { id: 'r2', owner: 'acme', name: 'app', clonePath: null },
     });
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => '',
       diffNameOnly: async () => [],
     });
 
-    const result = await runFullIndex(container, stub.repo, { repoId: 'r2' });
+    const result = await runFullIndex(deps, { repoId: 'r2' });
     expect(result.status).toBe('degraded');
     expect(result.reason).toBe('no_clone');
 
@@ -226,12 +210,12 @@ describe('runFullIndex', () => {
 
   it('returns degraded when the repo is missing (no row to write)', async () => {
     const stub = makeRepoStub({ basics: null });
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => '',
       diffNameOnly: async () => [],
     });
 
-    const result = await runFullIndex(container, stub.repo, { repoId: 'missing' });
+    const result = await runFullIndex(deps, { repoId: 'missing' });
     expect(result.status).toBe('degraded');
     expect(result.reason).toBe('repo_not_found');
     expect(stub.getState()).toBeNull();
@@ -243,12 +227,12 @@ describe('runFullIndex', () => {
     const stub = makeRepoStub({
       basics: { id: 'r3', owner: 'acme', name: 'app', clonePath: root },
     });
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => 'sha-empty',
       diffNameOnly: async () => [],
     });
 
-    const result = await runFullIndex(container, stub.repo, { repoId: 'r3' });
+    const result = await runFullIndex(deps, { repoId: 'r3' });
     expect(result.status).toBe('partial');
     expect(result.filesIndexed).toBe(0);
     expect(result.reason).toBe('no_files');
@@ -291,12 +275,12 @@ describe('runIncremental', () => {
       basics: { id: 'r1', owner: 'acme', name: 'app', clonePath: root },
       initialState: null,
     });
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => 'sha-new',
       diffNameOnly: async () => [],
     });
 
-    const result = await runIncremental(container, stub.repo, { repoId: 'r1' });
+    const result = await runIncremental(deps, { repoId: 'r1' });
     // Full path on a clean tree → 'full' with the new sha persisted (T3).
     expect(result.status).toBe('full');
     expect(stub.getState()!.lastIndexedSha).toBe('sha-new');
@@ -309,12 +293,12 @@ describe('runIncremental', () => {
       basics: { id: 'r1', owner: 'acme', name: 'app', clonePath: root },
       initialState: makeInitialState({ indexerVersion: INDEXER_VERSION - 1 }),
     });
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => 'sha-new',
       diffNameOnly: async () => [],
     });
 
-    await runIncremental(container, stub.repo, { repoId: 'r1' });
+    await runIncremental(deps, { repoId: 'r1' });
     expect(stub.getState()!.indexerVersion).toBe(INDEXER_VERSION);
     expect(stub.getState()!.lastIndexedSha).toBe('sha-new');
   });
@@ -324,14 +308,14 @@ describe('runIncremental', () => {
       basics: { id: 'r1', owner: 'acme', name: 'app', clonePath: root },
       initialState: makeInitialState({ lastIndexedSha: 'sha-same' }),
     });
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => 'sha-same',
       diffNameOnly: async () => {
         throw new Error('should not be called');
       },
     });
 
-    const result = await runIncremental(container, stub.repo, { repoId: 'r1' });
+    const result = await runIncremental(deps, { repoId: 'r1' });
     expect(result.reason).toBe('sha_unchanged');
     expect(stub.symbols.length).toBe(0);
     expect(stub.references.length).toBe(0);
@@ -345,12 +329,12 @@ describe('runIncremental', () => {
       basics: { id: 'r1', owner: 'acme', name: 'app', clonePath: root },
       initialState: makeInitialState(),
     });
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => 'sha-new',
       diffNameOnly: async () => ['README.md', 'package.json'],
     });
 
-    const result = await runIncremental(container, stub.repo, { repoId: 'r1' });
+    const result = await runIncremental(deps, { repoId: 'r1' });
     expect(result.reason).toBe('no_supported_changes');
     expect(stub.symbols.length).toBe(0);
     expect(stub.getState()!.lastIndexedSha).toBe('sha-new');
@@ -367,12 +351,12 @@ describe('runIncremental', () => {
       basics: { id: 'r1', owner: 'acme', name: 'app', clonePath: root },
       initialState: makeInitialState(),
     });
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => 'sha-new',
       diffNameOnly: async () => ['src/changed.ts'],
     });
 
-    const result = await runIncremental(container, stub.repo, { repoId: 'r1' });
+    const result = await runIncremental(deps, { repoId: 'r1' });
     expect(result.status).toBe('partial');
     expect(result.filesIndexed).toBe(1);
     const names = stub.symbols.map((s) => (s as { name: string }).name);
@@ -391,12 +375,12 @@ describe('runIncremental', () => {
     });
     // 301 changed files — over the 300 threshold.
     const changed = Array.from({ length: 301 }, (_, i) => `src/big-${i}.ts`);
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => 'sha-huge',
       diffNameOnly: async () => changed,
     });
 
-    const result = await runIncremental(container, stub.repo, { repoId: 'r1' });
+    const result = await runIncremental(deps, { repoId: 'r1' });
     // Full reindex ran — it walked the real tmpdir (just src/a.ts) and persisted.
     expect(result.status).toBe('full');
     expect(stub.getState()!.lastIndexedSha).toBe('sha-huge');
@@ -413,14 +397,14 @@ describe('runIncremental', () => {
       basics: { id: 'r1', owner: 'acme', name: 'app', clonePath: root },
       initialState: makeInitialState(),
     });
-    const container = makeContainer({
+    const deps = makeDeps(stub.repo, {
       currentHead: async () => 'sha-new',
       diffNameOnly: async () => {
         throw new Error('shallow clone, base missing');
       },
     });
 
-    const result = await runIncremental(container, stub.repo, { repoId: 'r1' });
+    const result = await runIncremental(deps, { repoId: 'r1' });
     expect(result.status).toBe('full');
     expect(stub.getState()!.lastIndexedSha).toBe('sha-new');
   });

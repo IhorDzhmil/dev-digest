@@ -12,7 +12,8 @@ import type { FindingRecord } from "@devdigest/shared";
 import { useRunTrace } from "@/lib/hooks/trace";
 import { useRunEvents } from "@/lib/hooks/reviews";
 import { DRAWER_WIDTH, LOG_HEIGHT, TABS } from "./constants";
-import { eventsToLog, traceLog } from "./helpers";
+import { eventsToLog } from "../../helpers";
+import { traceLog } from "./helpers";
 import { s } from "./styles";
 import { TraceBody } from "./_components/TraceBody";
 
@@ -86,7 +87,7 @@ export default function RunTraceDrawer({
         </div>
       }
     >
-      <Tabs tabs={[...TABS]} value={tab} onChange={setTab} pad="0" />
+      <Tabs tabs={TABS.map((key) => ({ key, label: t(`drawer.tabs.${key}`) }))} value={tab} onChange={setTab} pad="0" />
       <div style={s.tabBody}>
         {tab === "trace" ? (
           isLoading && !trace ? (

@@ -1,10 +1,21 @@
-import type { Container } from '../../platform/container.js';
-import type { Provider, Review, RunTrace, UnifiedDiff } from '@devdigest/shared';
-import { reviewPullRequest, countBlockers } from '@devdigest/reviewer-core';
+import type {
+  Agent,
+  GitClient,
+  LLMProvider,
+  Provider,
+  RunTrace,
+  UnifiedDiff,
+} from '@devdigest/shared';
+import { reviewPullRequest, countBlockers, formatSkill } from '@devdigest/reviewer-core';
 import { RunLogger } from '../../platform/run-logger.js';
-import * as schema from '../../db/schema.js';
-import type { AgentRow } from '../../db/rows.js';
-import type { ReviewRepository, FindingRow, PullRow, ReviewRow } from './repository.js';
+import type { RunBus } from '../../platform/sse.js';
+import type {
+  AgentSkillsSource,
+  RepoContext,
+  ReviewPull,
+  ReviewRepoRef,
+  ReviewRepository,
+} from './ports.js';
 import { REVIEW_STRATEGY } from './constants.js';
 import { taskLine } from './helpers.js';
 import { loadDiff } from './diff-loader.js';
@@ -25,14 +36,16 @@ export type Logger = {
   debug: (obj: unknown, msg?: string) => void;
 };
 
-// A reduced "Review per file" — same schema as Review (the model returns a small
-// Review per file; we merge findings + take the worst verdict / mean score).
-export type RunOutcome = {
-  review: ReviewRow;
-  findings: FindingRow[];
-  grounding: string;
-  raw: Review;
-};
+export interface RunExecutorDeps {
+  reviews: ReviewRepository;
+  git: Pick<GitClient, 'diff'>;
+  /** Throws when the provider key is not configured. */
+  llm: (provider: Provider) => Promise<LLMProvider>;
+  repoIntel: RepoContext;
+  skills: AgentSkillsSource;
+  tokenizer: { count(text: string): number };
+  runBus: RunBus;
+}
 
 /**
  * Owns the background execution of queued agent runs (extracted from
@@ -41,11 +54,7 @@ export type RunOutcome = {
  * review. Per-agent failures are isolated.
  */
 export class ReviewRunExecutor {
-  constructor(
-    private container: Container,
-    private repo: ReviewRepository,
-    private agents: Container['agentsRepo'],
-  ) {}
+  constructor(private deps: RunExecutorDeps) {}
 
   /**
    * Background execution of the queued agent runs (NOT awaited by the route).
@@ -54,16 +63,16 @@ export class ReviewRunExecutor {
    */
   async executeRuns(
     workspaceId: string,
-    pull: PullRow,
-    repo: typeof schema.repos.$inferSelect,
-    jobs: { agent: AgentRow; runId: string }[],
+    pull: ReviewPull,
+    repo: ReviewRepoRef,
+    jobs: { agent: Agent; runId: string }[],
     logger?: Logger,
   ): Promise<void> {
     // ONE logger fanned out over every queued run: shared pre-work (diff +
     // intent) is streamed into each target agent's Live Log and persisted into
     // each run's trace. Per-agent work below narrows it to a single run.
     const runLog = new RunLogger(
-      this.container.runBus,
+      this.deps.runBus,
       jobs.map((j) => j.runId),
       logger,
       { prId: pull.id },
@@ -74,7 +83,7 @@ export class ReviewRunExecutor {
     // mark the rows failed and persist the buffered log so it survives a reload.
     const failAll = async (msg: string) => {
       for (const { runId, agent } of jobs) {
-        await this.repo
+        await this.deps.reviews
           .completeAgentRun(runId, {
             status: 'failed',
             durationMs: 0,
@@ -86,16 +95,16 @@ export class ReviewRunExecutor {
             costUsd: null,
           })
           .catch(() => undefined);
-        await this.repo
+        await this.deps.reviews
           .saveRunTrace(runId, this.traceFromBuffer(runId, pull, agent, '0/0 passed'))
           .catch(() => undefined);
-        this.container.runBus.complete(runId);
+        this.deps.runBus.complete(runId);
       }
     };
 
     let diff: UnifiedDiff;
     try {
-      diff = await runLog.step('Loading PR diff', () => loadDiff(this.container, this.repo, workspaceId, pull, repo), {
+      diff = await runLog.step('Loading PR diff', () => loadDiff(this.deps.git, this.deps.reviews, pull, repo), {
         kind: 'tool',
       });
     } catch (err) {
@@ -117,11 +126,11 @@ export class ReviewRunExecutor {
           {
             runId,
             agent: agent.name,
-            findings: outcome.findings.length,
+            findings: outcome.findingsCount,
             grounding: outcome.grounding,
             durationMs: Date.now() - agentStart,
           },
-          `review: agent "${agent.name}" done — ${outcome.findings.length} finding(s)`,
+          `review: agent "${agent.name}" done — ${outcome.findingsCount} finding(s)`,
         );
       } catch (err) {
         // runOneAgent already persisted the failure/cancel (status + error +
@@ -138,13 +147,13 @@ export class ReviewRunExecutor {
   /** Execute a single agent's review against a PR, streaming progress. */
   private async runOneAgent(
     workspaceId: string,
-    pull: PullRow,
-    repo: typeof schema.repos.$inferSelect,
+    pull: ReviewPull,
+    repo: ReviewRepoRef,
     diff: UnifiedDiff,
-    agent: AgentRow,
+    agent: Agent,
     runId: string,
     parentLog: RunLogger,
-  ): Promise<RunOutcome> {
+  ): Promise<{ findingsCount: number; grounding: string }> {
     const start = Date.now();
     // Narrow the fanned-out pre-work logger to THIS run; the shared diff/intent
     // events are already in this run's buffer, so the persisted trace below
@@ -154,11 +163,15 @@ export class ReviewRunExecutor {
     runLog.info(`Starting review with agent "${agent.name}" (${agent.provider}/${agent.model})`);
 
     try {
-      // Resolve the agent's LLM provider. (container.llm throws if the provider
+      // Before the provider: a review without its rules would look like a clean
+      // result, so a load error fails the run and costs no LLM call.
+      const skills = await this.loadSkills(workspaceId, agent.id, runLog);
+
+      // Resolve the agent's LLM provider. (deps.llm throws if the provider
       // key is missing — caught below and persisted as a failed run.)
       const llm = await runLog.step(
         `Resolving ${agent.provider} provider`,
-        () => this.container.llm(agent.provider as Provider),
+        () => this.deps.llm(agent.provider),
         { kind: 'tool' },
       );
 
@@ -166,7 +179,7 @@ export class ReviewRunExecutor {
       // skip all enrichment entirely so its prompt is identical to the
       // repo-intel-off baseline — independent of the global REPO_INTEL_ENABLED
       // flag, which still gates the facade internally.
-      const repoIntelOn = agent.repoIntel !== false;
+      const repoIntelOn = agent.repo_intel !== false;
       if (!repoIntelOn) runLog.info('Repo intel disabled for this agent — skipping context enrichment');
 
       // T1.3 — callers-in-prompt. Best-effort: when repo-intel is off the facade
@@ -189,13 +202,14 @@ export class ReviewRunExecutor {
       // the CI runner). The service owns only I/O: repo-intel context resolution
       // above, and persistence + observability below.
       const outcome = await reviewPullRequest({
-        systemPrompt: agent.systemPrompt,
+        systemPrompt: agent.system_prompt,
         model: agent.model,
         diff,
         llm,
         // Per-agent review strategy (configured in the Agent editor); falls back
         // to the studio default. single-pass = whole diff in one call.
         strategy: agent.strategy ?? REVIEW_STRATEGY,
+        ...(skills.blocks.length > 0 ? { skills: skills.blocks } : {}),
         // T1.3 — pass the callers digest only when we built one. assemblePrompt
         // omits the section when this is empty/undefined.
         ...(callersDigest ? { callers: callersDigest } : {}),
@@ -208,56 +222,57 @@ export class ReviewRunExecutor {
         sessionId: `${repo.owner}/${repo.name}#${pull.number}:${agent.name}`,
         onEvent: (e) => runLog.event(e.kind, e.msg, e.data),
         checkCancelled: () => {
-          if (this.container.runBus.isCancelled(runId)) throw new RunCancelledError();
+          if (this.deps.runBus.isCancelled(runId)) throw new RunCancelledError();
         },
       });
       const { tokensIn, tokensOut, costUsd, grounding } = outcome;
 
       const keptFindings = outcome.review.findings;
 
-      // ---- Persist review + findings ----------------------------------------
-      const review = await this.repo.insertReview({
-        workspaceId,
-        prId: pull.id,
-        agentId: agent.id,
-        runId,
-        kind: 'review',
-        verdict: outcome.review.verdict,
-        summary: outcome.review.summary,
-        score: outcome.review.score,
-        model: agent.model,
-      });
-      const findingRows = await this.repo.insertFindings(review.id, keptFindings);
-      runLog.result(`Persisted review ${review.id} with ${findingRows.length} finding(s)`);
-
-      // Mark the commit this review ran against so the PR list can tell
-      // reviewed / needs-review (head moved) / stale apart.
-      await this.repo.markReviewed(pull.id, pull.headSha);
-
       const durationMs = Date.now() - start;
 
       // Deterministic blocker count (severity ≥ the agent's gate) — the signal
       // the timeline colors on, NOT the model's self-reported verdict.
-      const blockers = countBlockers(keptFindings, agent.ciFailOn);
+      const blockers = countBlockers(keptFindings, agent.ci_fail_on);
       const sevCount = (sev: string) => keptFindings.filter((f) => f.severity === sev).length;
 
-      // ---- Observability: agent_runs + ONE run_traces document --------------
-      await this.repo.completeAgentRun(runId, {
-        status: 'done',
-        durationMs,
-        tokensIn,
-        tokensOut,
-        findingsCount: findingRows.length,
-        grounding,
-        score: outcome.review.score,
-        blockers,
-        error: null,
-        costUsd,
-        criticalCount: sevCount('CRITICAL'),
-        warningCount: sevCount('WARNING'),
-        suggestionCount: sevCount('SUGGESTION'),
+      // ---- Persist review + findings + final run state (all or nothing) -----
+      // `reviewedSha` marks the commit this review ran against so the PR list
+      // can tell reviewed / needs-review (head moved) / stale apart.
+      const saved = await this.deps.reviews.saveCompletedReview({
+        review: {
+          workspaceId,
+          prId: pull.id,
+          agentId: agent.id,
+          runId,
+          kind: 'review',
+          verdict: outcome.review.verdict,
+          summary: outcome.review.summary,
+          score: outcome.review.score,
+          model: agent.model,
+        },
+        findings: keptFindings,
+        reviewedSha: pull.headSha,
+        runId,
+        completion: {
+          status: 'done',
+          durationMs,
+          tokensIn,
+          tokensOut,
+          findingsCount: keptFindings.length,
+          grounding,
+          score: outcome.review.score,
+          blockers,
+          error: null,
+          costUsd,
+          criticalCount: sevCount('CRITICAL'),
+          warningCount: sevCount('WARNING'),
+          suggestionCount: sevCount('SUGGESTION'),
+        },
       });
+      runLog.result(`Persisted review ${saved.id} with ${saved.findings.length} finding(s)`);
 
+      // ---- Observability: ONE run_traces document ---------------------------
       const trace: RunTrace = {
         config: {
           agent: agent.name,
@@ -272,10 +287,10 @@ export class ReviewRunExecutor {
           tokens_in: tokensIn,
           tokens_out: tokensOut,
           cost_usd: costUsd,
-          findings: findingRows.length,
+          findings: saved.findings.length,
           grounding,
         },
-        prompt_assembly: outcome.assembly,
+        prompt_assembly: { ...outcome.assembly, skills_tokens: skills.tokens },
         tool_calls: outcome.chunks.map((c) => ({
           tool: 'review_file',
           args: c.label,
@@ -290,10 +305,10 @@ export class ReviewRunExecutor {
         log: runLog.logFor(runId),
       };
       runLog.info('Run complete; trace persisted');
-      await this.repo.saveRunTrace(runId, trace);
-      this.container.runBus.complete(runId);
+      await this.deps.reviews.saveRunTrace(runId, trace);
+      this.deps.runBus.complete(runId);
 
-      return { review, findings: findingRows, grounding, raw: outcome.review };
+      return { findingsCount: saved.findings.length, grounding };
     } catch (err) {
       // Failure/cancel: persist status + the error text + the log-so-far so the
       // run (and WHY it failed) is visible on the UI after a reload.
@@ -301,7 +316,7 @@ export class ReviewRunExecutor {
       const status = cancelled ? 'cancelled' : 'failed';
       const msg = cancelled ? 'Cancelled by user' : (err as Error).message;
       runLog.error(cancelled ? 'Run cancelled by user' : `Run failed: ${msg}`);
-      await this.repo
+      await this.deps.reviews
         .completeAgentRun(runId, {
           status,
           durationMs: Date.now() - start,
@@ -313,12 +328,30 @@ export class ReviewRunExecutor {
           costUsd: null,
         })
         .catch(() => undefined);
-      await this.repo
+      await this.deps.reviews
         .saveRunTrace(runId, this.traceFromBuffer(runId, pull, agent, '0/0 passed', Date.now() - start))
         .catch(() => undefined);
-      this.container.runBus.complete(runId);
+      this.deps.runBus.complete(runId);
       throw err;
     }
+  }
+
+  /** The agent's enabled skills as prompt blocks, reported in the run log. */
+  private async loadSkills(
+    workspaceId: string,
+    agentId: string,
+    runLog: RunLogger,
+  ): Promise<{ blocks: string[]; tokens: number | null }> {
+    const skills = await this.deps.skills.enabledForAgent(workspaceId, agentId);
+    if (skills.length === 0) {
+      runLog.info('skills: none attached');
+      return { blocks: [], tokens: null };
+    }
+    const blocks = skills.map(formatSkill);
+    const tokens = this.deps.tokenizer.count(blocks.join('\n\n'));
+    const names = skills.map((s) => s.name).join(', ');
+    runLog.info(`skills: ${skills.length} attached (${tokens} tokens): ${names}`);
+    return { blocks, tokens };
   }
 
   /**
@@ -341,7 +374,7 @@ export class ReviewRunExecutor {
     if (changedFiles.length === 0) return undefined;
     let rows;
     try {
-      rows = await this.container.repoIntel.getCallerSignatures(repoId, changedFiles, 10);
+      rows = await this.deps.repoIntel.getCallerSignatures(repoId, changedFiles, 10);
     } catch (err) {
       // Never let an enrichment break the run — surface only as a Live Log info.
       runLog.info(`callers digest: repoIntel failed — ${(err as Error).message}`);
@@ -374,7 +407,7 @@ export class ReviewRunExecutor {
     runLog: RunLogger,
   ): Promise<string | undefined> {
     try {
-      const map = await this.container.repoIntel.getRepoMap(repoId);
+      const map = await this.deps.repoIntel.getRepoMap(repoId);
       if (map.degraded || map.text.trim().length === 0) return undefined;
       runLog.info(`repo map: ${map.tokens} token(s) attached (cached=${map.cached})`);
       return map.text;
@@ -397,7 +430,7 @@ export class ReviewRunExecutor {
     const changedFiles = diff.files.map((f) => f.path);
     if (changedFiles.length === 0) return '';
     try {
-      const ranks = await this.container.repoIntel.getFileRank(repoId, changedFiles);
+      const ranks = await this.deps.repoIntel.getFileRank(repoId, changedFiles);
       if (ranks.length === 0) return '';
       const hot = ranks.filter((r) => r.percentile >= 95);
       if (hot.length === 0) return '';
@@ -415,8 +448,8 @@ export class ReviewRunExecutor {
    */
   private traceFromBuffer(
     runId: string,
-    pull: PullRow,
-    agent: AgentRow,
+    pull: ReviewPull,
+    agent: Agent,
     grounding: string,
     durationMs = 0,
   ): RunTrace {
@@ -430,12 +463,12 @@ export class ReviewRunExecutor {
         source: 'local',
       },
       stats: { duration_ms: durationMs, tokens_in: 0, tokens_out: 0, cost_usd: null, findings: 0, grounding },
-      prompt_assembly: { system: agent.systemPrompt, skills: null, memory: null, specs: null, user: '' },
+      prompt_assembly: { system: agent.system_prompt, skills: null, memory: null, specs: null, user: '' },
       tool_calls: [],
       raw_output: '',
       memory_pulled: [],
       specs_read: [],
-      log: this.container.runBus.buffer(runId).map((e) => ({ t: e.t, kind: e.kind, msg: e.msg })),
+      log: this.deps.runBus.buffer(runId).map((e) => ({ t: e.t, kind: e.kind, msg: e.msg })),
     };
   }
 }
