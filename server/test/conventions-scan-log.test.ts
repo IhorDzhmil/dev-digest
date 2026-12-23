@@ -4,7 +4,7 @@ import { ConventionsService, type ConventionsDeps } from '../src/modules/convent
 import type { ConventionsRepository, ScanLog } from '../src/modules/conventions/ports.js';
 
 /** Hermetic: in-memory deps, an LLM stub that reports one HTTP try. */
-function setup(llm: Partial<LLMProvider>) {
+function setup(llm: Partial<LLMProvider>, existing: { rule: string; accepted: boolean }[] = []) {
   const lines: { level: 'info' | 'warn'; obj: Record<string, unknown>; msg: string }[] = [];
   const log: ScanLog = {
     info: (obj, msg) => lines.push({ level: 'info', obj: obj as Record<string, unknown>, msg }),
@@ -12,7 +12,7 @@ function setup(llm: Partial<LLMProvider>) {
   };
   const conventions = {
     findRepo: async () => ({ id: 'r1', fullName: 'o/r', clonePath: '/clone' }),
-    list: async () => [],
+    list: async () => existing,
     listConventionSkillBodies: async () => [],
     addCandidates: async (_w: string, _r: string, rows: unknown[]) => rows.length,
   } as unknown as ConventionsRepository;
@@ -81,5 +81,28 @@ describe('ConventionsService.scan logging', () => {
       msg: 'conventions scan: model call failed',
       obj: { repoId: 'r1', model: 'deepseek/x', reason: 'Request timed out.' },
     });
+  });
+
+  it('caps the known rules in the prompt, accepted ones first', async () => {
+    const existing = [
+      ...Array.from({ length: 250 }, (_, i) => ({ rule: `pending rule ${i}`, accepted: false })),
+      { rule: 'accepted rule', accepted: true },
+    ];
+    let prompt = '';
+    const { service } = setup(
+      {
+        completeStructured: async <T,>(req: StructuredRequest<T>) => {
+          prompt = req.messages.map((m) => m.content).join('\n');
+          return { data: { conventions: [] } as T, model: req.model, tokensIn: 0, tokensOut: 0, costUsd: null, raw: '', attempts: 1 };
+        },
+      },
+      existing,
+    );
+
+    await service.scan('w1', 'r1');
+
+    expect(prompt).toContain('- accepted rule');
+    expect(prompt).toContain('- pending rule 198');
+    expect(prompt).not.toContain('- pending rule 199');
   });
 });

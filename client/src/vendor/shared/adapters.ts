@@ -49,10 +49,6 @@ export interface CompletionResult {
 }
 
 /**
- * Structured-output request. `schema` is a Zod schema; `schemaName` names the
- * tool / json_schema. `maxRetries` controls reprompt-on-error.
- */
-/**
  * Progress of one structured call, for logging. `attempt` is the parse-and-repair
  * round (1-based); `httpTry` is the HTTP try inside it (1 + the SDK's own retries).
  * Carries no timing: the listener stamps events itself.
@@ -71,6 +67,10 @@ export type LlmCallEvent =
       finishReason: string | null;
     };
 
+/**
+ * Structured-output request. `schema` is a Zod schema; `schemaName` names the
+ * tool / json_schema. `maxRetries` controls reprompt-on-error.
+ */
 export interface StructuredRequest<T> {
   model: string;
   schema: z.ZodType<T>;

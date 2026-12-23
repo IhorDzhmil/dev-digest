@@ -39,6 +39,11 @@ const SCAN_TIMEOUT_MS = 120_000;
  * in JSON mode writes until its own maximum (seen: 131k tokens, 7.6 min, on deepseek-v4-flash).
  */
 const SCAN_MAX_TOKENS = 8_000;
+/**
+ * Most known rules sent in the prompt. A rule left out may come back from the model; the
+ * repository still skips it when it already exists in the repo, so only the prompt is capped.
+ */
+const MAX_KNOWN_RULES = 200;
 
 /** Used when the caller passes no logger. */
 const SILENT: ScanLog = { info: () => {}, warn: () => {} };
@@ -80,11 +85,13 @@ export class ConventionsService {
     }
 
     // Every candidate of the repo is known, pending ones too: a re-scan adds, it does not replace.
+    // Pending ones only grow across re-scans, so the list is capped: accepted and skill rules first.
     const existing = await this.deps.conventions.list(workspaceId, repoId);
     const knownRules = [
-      ...existing.map((c) => c.rule),
+      ...existing.filter((c) => c.accepted).map((c) => c.rule),
       ...(await this.deps.conventions.listConventionSkillBodies(workspaceId)).flatMap(skillRulesFromBody),
-    ];
+      ...existing.filter((c) => !c.accepted).map((c) => c.rule),
+    ].slice(0, MAX_KNOWN_RULES);
 
     // Nothing is written before the model answers: a failure leaves the list as it was.
     const extracted = await this.callModel(workspaceId, sent, knownRules, { repoId, log });

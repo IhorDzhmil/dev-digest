@@ -81,13 +81,19 @@ export class OpenRouterProvider implements LLMProvider {
    */
   private observedFetch(base: FetchFn): FetchFn {
     return async (url, init) => {
-      const headers = (init?.headers ?? {}) as Record<string, string>;
-      const callId = headers[CALL_HEADER];
+      // Normalised: `RequestInit.headers` may be a plain record, a Headers instance or [k, v] pairs.
+      const headers = new Headers(init?.headers);
+      const callId = headers.get(CALL_HEADER);
       const listener = callId ? this.listeners.get(callId) : undefined;
       if (!callId || !listener) return base(url, init);
 
-      const { [CALL_HEADER]: _drop, ...sent } = headers;
-      const httpTry = Number(headers[RETRY_COUNT_HEADER] ?? 0) + 1;
+      headers.delete(CALL_HEADER);
+      // Sent as a plain record, the shape the SDK hands its transport.
+      const sent: Record<string, string> = {};
+      headers.forEach((value, key) => {
+        sent[key] = value;
+      });
+      const httpTry = Number(headers.get(RETRY_COUNT_HEADER) ?? 0) + 1;
       const attempt = listener.attempt;
       listener.emit({ type: 'http_request', attempt, httpTry });
       try {

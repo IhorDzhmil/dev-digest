@@ -51,7 +51,8 @@ Related spec: [client/specs/002-conventions.md](../../client/specs/002-conventio
 4. **One model call per scan.** `llm.completeStructured` with `schemaName: 'ConventionExtraction'`. The provider and model
    come from `settingsService.resolveFeatureModel(workspaceId, 'conventions')`; no model is hard-coded. File contents are
    wrapped as untrusted data. The prompt also lists the **known rules**: all of the repo's candidates (accepted and pending) and the rules of
-   the workspace's `type=convention` skills (their `## ` sections). The model must not repeat them.
+   the workspace's `type=convention` skills (their `## ` sections). The model must not repeat them. The list is capped
+   (`MAX_KNOWN_RULES`, accepted and skill rules first, then pending); the repository still skips a rule already in the repo.
 5. **The model gets a narrow schema**, not `ConventionCandidate`:
    `{ conventions: { rule, category, evidence_path, evidence_snippet, confidence }[] }`. The server sets `id`, `accepted`,
    line numbers and `commit_sha`.

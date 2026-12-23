@@ -90,6 +90,27 @@ describe('OpenRouterProvider onEvent', () => {
     expect('x-devdigest-call' in sentHeaders[0]!).toBe(false);
   });
 
+  it('finds the call in a Headers instance too, and strips the correlation header', async () => {
+    const sent: Record<string, string>[] = [];
+    const provider = new OpenRouterProvider('key');
+    const events: LlmCallEvent[] = [];
+    provider['listeners'].set('7', { attempt: 1, emit: (e: LlmCallEvent) => events.push(e) });
+    const observed = provider['observedFetch'](async (_url, init) => {
+      sent.push(init?.headers as Record<string, string>);
+      return completion('{"ok":true}');
+    });
+
+    await observed('https://x.test', {
+      headers: new Headers({ 'x-devdigest-call': '7', 'x-stainless-retry-count': '1', authorization: 'Bearer k' }),
+    });
+
+    expect(events).toEqual([
+      { type: 'http_request', attempt: 1, httpTry: 2 },
+      { type: 'http_response', attempt: 1, httpTry: 2, status: 200 },
+    ]);
+    expect(sent[0]).toEqual({ 'x-stainless-retry-count': '1', authorization: 'Bearer k' });
+  });
+
   describe('output cut off at maxTokens (finish_reason=length)', () => {
     const runaway = '{"ok": ' + ' '.repeat(50);
     const bodies = () => {
