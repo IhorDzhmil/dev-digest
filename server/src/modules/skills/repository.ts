@@ -22,7 +22,7 @@ export class DrizzleSkillsRepository implements SkillsRepository {
       .where(eq(t.skills.workspaceId, workspaceId))
       .groupBy(t.skills.id)
       .orderBy(asc(t.skills.name), asc(t.skills.id));
-    return rows.map((r) => ({ ...toSkill(r.skill), agent_count: r.agentCount }));
+    return rows.map((r) => ({ ...toSkill(r.skill), agents_count: r.agentCount }));
   }
 
   async getById(workspaceId: string, id: string): Promise<Skill | undefined> {

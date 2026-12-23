@@ -36,7 +36,7 @@ describe('skills contracts', () => {
     const client = await import('../../client/src/vendor/shared/contracts/knowledge.js');
     const item = {
       id: '1', name: 'n', description: '', type: 'custom', source: 'imported_file',
-      body: 'b', enabled: false, version: 1, vetted_at: null, agent_count: 2,
+      body: 'b', enabled: false, version: 1, vetted_at: null, agents_count: 2,
     };
     expect(client.SkillListItem.parse(item)).toEqual(SkillListItem.parse(item));
   });
