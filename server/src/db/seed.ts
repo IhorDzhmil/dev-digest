@@ -7,6 +7,7 @@ import {
   SECURITY_REVIEWER_PROMPT,
   PERFORMANCE_REVIEWER_PROMPT,
 } from './seed-prompts.js';
+import { SEED_SKILLS } from './seed-skills.js';
 
 /** Default provider/model for the built-in reviewer agents. */
 const DEFAULT_PROVIDER = 'openrouter' as const;
@@ -19,10 +20,12 @@ const DEFAULT_MODEL = 'deepseek/deepseek-v4-flash';
  * Seeds: default workspace + system user + membership, default settings,
  * demo repo (acme/payments-api), PR #482 with files/commits, a sample review
  * with a few findings, and the three built-in agents (General + Security +
- * Performance), all on the default openrouter/deepseek-v4-flash provider+model.
+ * Performance), all on the default openrouter/deepseek-v4-flash provider+model,
+ * and three built-in API-contract skills (breaking-change, response-schema,
+ * semver-discipline), enabled and linked to no agent.
  *
- * Later milestones populate the other tables (skills, conventions, memory, eval,
- * …) once their features are built — they start empty here.
+ * Later milestones populate the other tables (conventions, memory, eval, …) once
+ * their features are built — they start empty here.
  */
 
 export const DEFAULT_WORKSPACE_NAME = 'default';
@@ -218,6 +221,23 @@ export async function seed(db: Db): Promise<{ workspaceId: string; userId: strin
       .from(t.agents)
       .where(and(eq(t.agents.workspaceId, workspaceId), eq(t.agents.name, a.name)));
     if (!existing) await db.insert(t.agents).values(a);
+  }
+
+  // ---- built-in skills (API-contract rubrics, linked to no agent) ----
+  // Bodies live in ./seed-skills.ts (mirrored in docs/agent-prompts/skills/*.md).
+  for (const s of SEED_SKILLS) {
+    const [existing] = await db
+      .select({ id: t.skills.id })
+      .from(t.skills)
+      .where(and(eq(t.skills.workspaceId, workspaceId), eq(t.skills.name, s.name)));
+    if (existing) continue;
+    await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(t.skills)
+        .values({ workspaceId, ...s, type: 'rubric', source: 'manual', enabled: true, version: 1 })
+        .returning({ id: t.skills.id });
+      await tx.insert(t.skillVersions).values({ skillId: row!.id, version: 1, body: s.body });
+    });
   }
 
   return { workspaceId, userId };

@@ -12,6 +12,11 @@ in the DB). The canonical, reviewable copies live next to this file:
 - [`test-quality-reviewer.md`](./test-quality-reviewer.md): not seeded; it works with the
   texts in [`skills/`](./skills/). See [`test-quality-experiment.md`](./test-quality-experiment.md).
 
+API-contract skills in [`skills/`](./skills/): `breaking-change`, `response-schema` and
+`semver-discipline` are seeded (type `rubric`, enabled, linked to no agent; bodies in
+`server/src/db/seed-skills.ts`, keep in sync). `deprecation-policy` is not seeded: import it
+with **Add Skill → Import from file**.
+
 > The DB is the source of truth at run time. These files are the human-readable
 > originals — when you change a prompt, edit the file here **and** push it to the
 > agent (`PUT /agents/:id`, which versions the change into `agent_versions`).

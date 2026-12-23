@@ -1,12 +1,12 @@
 {
   "name": "Skills page opens from the menu",
-  "description": "Opens /agents, goes to Skills through the side menu and confirms the empty editor. Read-only: the seed has no skills.",
+  "description": "Opens /agents, goes to Skills through the side menu and confirms the seeded skills list and the empty editor. Read-only: the seed has three skills.",
   "steps": [
     { "cmd": ["open", "{BASE}/agents"], "label": "load the agents page" },
     { "cmd": ["wait", "--load", "networkidle"], "label": "agents fetch settles" },
     { "cmd": ["find", "role", "link", "click", "--name", "Skills"], "label": "open Skills from the menu" },
     { "cmd": ["wait", "--url", "/skills"], "label": "skills route reached" },
-    { "cmd": ["wait", "--text", "No skills yet"], "label": "the empty list renders" },
+    { "cmd": ["wait", "--text", "breaking-change"], "label": "the seeded skills render" },
     { "cmd": ["wait", "--text", "Select a skill"], "label": "the editor asks to select a skill" }
   ]
 }
