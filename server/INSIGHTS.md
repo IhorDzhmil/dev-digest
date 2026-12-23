@@ -25,6 +25,11 @@ promote it to AGENTS.md (Gotchas). Written by the `engineering-insights` skill
 **Lesson:** Most mid-sequence failures cannot be provoked through the API, because valid input passes every step. A temporary Postgres trigger that raises on INSERT/DELETE of one table breaks the real code at exactly that step, without mocking Drizzle.
 **Do:** Wrap the call in `withFailingWrite(db, '<later table>', work, { op, when })` and assert that the earlier tables are unchanged. Run it once against the non-transactional code to see it fail.
 
+### 2026-12-22 — "Re-scan gave no result": the scan finished, but the browser had left
+**Evidence:** `server/src/modules/conventions/service.ts` (`scan` → `addCandidates` runs whatever the response does) · `server/src/modules/conventions/routes.ts:37` (`reply.raw.once('close')` + `writableFinished`) · dev log: `req-3y` had no `request completed` line, yet the DB had new rows about 4 min later
+**Lesson:** A scan is one long HTTP request. If the page is left, the TanStack mutation state is gone and the response goes to a closed socket, but the server still saves the candidates. A missing `request completed` line in pino's log means the socket closed, not that the scan hung.
+**Do:** Search the dev log for `conventions scan:` (started → `llm http_*` per try → finished/failed → saved, plus `client disconnected before the result was sent`). Check the `conventions` rows' `created_at` before assuming a scan failed.
+
 ## What Doesn't Work
 <!-- Dead ends and antipatterns. Most often skipped, most valuable. -->
 

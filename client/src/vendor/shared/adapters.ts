@@ -52,6 +52,25 @@ export interface CompletionResult {
  * Structured-output request. `schema` is a Zod schema; `schemaName` names the
  * tool / json_schema. `maxRetries` controls reprompt-on-error.
  */
+/**
+ * Progress of one structured call, for logging. `attempt` is the parse-and-repair
+ * round (1-based); `httpTry` is the HTTP try inside it (1 + the SDK's own retries).
+ * Carries no timing: the listener stamps events itself.
+ */
+export type LlmCallEvent =
+  | { type: 'http_request'; attempt: number; httpTry: number }
+  | { type: 'http_response'; attempt: number; httpTry: number; status: number }
+  | { type: 'http_error'; attempt: number; httpTry: number; error: string }
+  | {
+      type: 'attempt_done';
+      attempt: number;
+      tokensIn: number;
+      tokensOut: number;
+      parsed: boolean;
+      /** The model's stop reason; `length` means the output hit `maxTokens` and was cut off. */
+      finishReason: string | null;
+    };
+
 export interface StructuredRequest<T> {
   model: string;
   schema: z.ZodType<T>;
@@ -61,6 +80,8 @@ export interface StructuredRequest<T> {
   maxTokens?: number;
   timeoutMs?: number;
   maxRetries?: number;
+  /** Optional progress listener (logging only); providers that cannot report ignore it. */
+  onEvent?: (event: LlmCallEvent) => void;
 }
 
 export interface StructuredResult<T> {

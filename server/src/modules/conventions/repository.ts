@@ -8,6 +8,7 @@ import type {
   NewConvention,
   NewConventionSkill,
 } from './ports.js';
+import { normaliseRule } from './domain.js';
 
 type ConventionRow = typeof t.conventions.$inferSelect;
 type SkillRow = typeof t.skills.$inferSelect;
@@ -73,20 +74,29 @@ export class DrizzleConventionsRepository implements ConventionsRepository {
     return rows.length > 0;
   }
 
-  async replaceNotAccepted(workspaceId: string, repoId: string, rows: NewConvention[]): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      // Lock the repo row: two scans of one repo must not both delete, then both insert.
+  async addCandidates(workspaceId: string, repoId: string, rows: NewConvention[]): Promise<number> {
+    if (rows.length === 0) return 0;
+    return this.db.transaction(async (tx) => {
+      // Lock the repo row: two scans of one repo must not both read, then both insert one rule.
       await tx
         .select({ id: t.repos.id })
         .from(t.repos)
         .where(and(eq(t.repos.workspaceId, workspaceId), eq(t.repos.id, repoId)))
         .for('update');
-      await tx
-        .delete(t.conventions)
-        .where(and(inRepo(workspaceId, repoId), eq(t.conventions.accepted, false)));
-      if (rows.length === 0) return;
+      const existing = await tx
+        .select({ rule: t.conventions.rule })
+        .from(t.conventions)
+        .where(inRepo(workspaceId, repoId));
+      const seen = new Set(existing.map((r) => normaliseRule(r.rule)));
+      const fresh = rows.filter((r) => {
+        const key = normaliseRule(r.rule);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      if (fresh.length === 0) return 0;
       await tx.insert(t.conventions).values(
-        rows.map((r) => ({
+        fresh.map((r) => ({
           workspaceId,
           repoId,
           rule: r.rule,
@@ -102,6 +112,7 @@ export class DrizzleConventionsRepository implements ConventionsRepository {
           createdAt: sql`clock_timestamp()`,
         })),
       );
+      return fresh.length;
     });
   }
 

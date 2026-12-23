@@ -19,6 +19,7 @@ import * as t from '../src/db/schema.js';
 import { MockGitClient, MockLLMProvider } from '../src/adapters/mocks.js';
 import { ExternalServiceError } from '../src/platform/errors.js';
 import type { RepoIntel } from '../src/modules/repo-intel/types.js';
+import { DrizzleConventionsRepository } from '../src/modules/conventions/repository.js';
 
 const d = (await dockerAvailable()) ? describe : describe.skip;
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000';
@@ -278,30 +279,45 @@ d('conventions API', () => {
     }
   });
 
-  it('AC-C12: re-scan keeps accepted candidates, replaces the rest and repeats no known rule', async () => {
+  it('AC-C12: re-scan keeps accepted and pending candidates, adds new ones and repeats no known rule', async () => {
     const repo = await newRepo();
     answer([NOT_FOUND, SCOPED]);
     const first: ConventionScanResult = (await scan(repo.id)).body;
     const kept = first.items.find((c) => c.rule === NOT_FOUND.rule)!;
+    const pending = first.items.find((c) => c.rule === SCOPED.rule)!;
     await accept(kept.id);
     const skillRule = 'Prefer named exports over default exports';
     await call('POST', '/skills', { name: `house-${seq}`, type: 'convention', body: `# House\n\n## ${skillRule}\nDefault exports are hard to grep.\n` });
 
     const mock = answer([
       { ...NOT_FOUND, rule: NOT_FOUND.rule.toUpperCase() },
+      { ...SCOPED, rule: `  ${SCOPED.rule.toLowerCase()} ` },
       { ...CONSTANTS, rule: skillRule },
       CONSTANTS,
     ]);
     const second: ConventionScanResult = (await scan(repo.id)).body;
     const prompt = promptOf(mock);
     expect(prompt).toContain(NOT_FOUND.rule);
+    expect(prompt).toContain(SCOPED.rule);
     expect(prompt).toContain(skillRule);
-    expect(second.dropped).toBe(2);
+    expect(second.dropped).toBe(3);
 
     const now = await list(repo.id);
-    expect(now.items.map((c) => c.rule).sort()).toEqual([CONSTANTS.rule, NOT_FOUND.rule].sort());
+    expect(now.items.map((c) => c.rule).sort()).toEqual([CONSTANTS.rule, NOT_FOUND.rule, SCOPED.rule].sort());
     expect(now.items.find((c) => c.rule === NOT_FOUND.rule)).toEqual({ ...kept, accepted: true });
-    expect(now.items.some((c) => c.rule === SCOPED.rule)).toBe(false);
+    expect(now.items.find((c) => c.rule === SCOPED.rule)).toEqual(pending);
+  });
+
+  it('AC-C12: addCandidates skips a rule the repo already has (two scans at once)', async () => {
+    const repo = await newRepo();
+    const repository = new DrizzleConventionsRepository(pg.handle.db);
+    const row = {
+      rule: SCOPED.rule, category: 'data', evidencePath: SCOPED.evidence_path, evidenceSnippet: SCOPED.evidence_snippet,
+      evidenceStartLine: 4, evidenceEndLine: 4, confidence: 0.9, commitSha: null,
+    };
+    expect(await repository.addCandidates(wsId, repo.id, [row])).toBe(1);
+    expect(await repository.addCandidates(wsId, repo.id, [{ ...row, rule: SCOPED.rule.toUpperCase() }])).toBe(0);
+    expect((await list(repo.id)).items).toHaveLength(1);
   });
 
   it('AC-C2: PATCH sets and clears accepted, DELETE removes; unknown and foreign ids are 404', async () => {

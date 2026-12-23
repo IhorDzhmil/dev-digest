@@ -29,9 +29,20 @@ export default async function conventionsRoutes(appBase: FastifyInstance) {
   app.post(
     '/repos/:repoId/conventions/scan',
     { schema: { params: RepoParams }, config: { rateLimit: { max: 3, timeWindow: '1 minute' } } },
-    async (req) => {
+    async (req, reply) => {
       const { workspaceId } = await getContext(app.container, req);
-      return service.scan(workspaceId, req.params.repoId);
+      const { repoId } = req.params;
+      const started = Date.now();
+      // The scan keeps running and saves its result; only this response is lost.
+      reply.raw.once('close', () => {
+        if (!reply.raw.writableFinished) {
+          req.log.warn(
+            { repoId, elapsedMs: Date.now() - started },
+            'conventions scan: client disconnected before the result was sent',
+          );
+        }
+      });
+      return service.scan(workspaceId, repoId, req.log);
     },
   );
 

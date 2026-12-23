@@ -38,8 +38,11 @@ export interface ConventionsRepository {
   setAccepted(workspaceId: string, id: string, accepted: boolean): Promise<ConventionCandidate | undefined>;
   /** False when no candidate has this id in the workspace. */
   delete(workspaceId: string, id: string): Promise<boolean>;
-  /** One transaction: delete the repo's non-accepted candidates, insert `rows`. */
-  replaceNotAccepted(workspaceId: string, repoId: string, rows: NewConvention[]): Promise<void>;
+  /**
+   * One transaction: add `rows` as non-accepted candidates. Existing candidates stay; a row whose
+   * rule (normalised) already exists in the repo is skipped. Returns how many rows were added.
+   */
+  addCandidates(workspaceId: string, repoId: string, rows: NewConvention[]): Promise<number>;
   /**
    * One transaction: insert the skill (type convention, source extracted, enabled, version 1)
    * and delete the candidates `conventionIds`. Undefined, with nothing written, when some id
@@ -67,4 +70,10 @@ export interface CheckoutFiles {
   listRoot(cloneRoot: string): Promise<string[]>;
   /** File text, or null when the file cannot be read safely. */
   read(cloneRoot: string, rel: string): Promise<string | null>;
+}
+
+/** The request logger (pino-compatible: `(obj, msg)`). Scans log their progress through it. */
+export interface ScanLog {
+  info(obj: object, msg: string): void;
+  warn(obj: object, msg: string): void;
 }

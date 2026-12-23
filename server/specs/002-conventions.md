@@ -50,7 +50,7 @@ Related spec: [client/specs/002-conventions.md](../../client/specs/002-conventio
    `… truncated` mark. A file that cannot be read is skipped.
 4. **One model call per scan.** `llm.completeStructured` with `schemaName: 'ConventionExtraction'`. The provider and model
    come from `settingsService.resolveFeatureModel(workspaceId, 'conventions')`; no model is hard-coded. File contents are
-   wrapped as untrusted data. The prompt also lists the **known rules**: the repo's accepted candidates and the rules of
+   wrapped as untrusted data. The prompt also lists the **known rules**: all of the repo's candidates (accepted and pending) and the rules of
    the workspace's `type=convention` skills (their `## ` sections). The model must not repeat them.
 5. **The model gets a narrow schema**, not `ConventionCandidate`:
    `{ conventions: { rule, category, evidence_path, evidence_snippet, confidence }[] }`. The server sets `id`, `accepted`,
@@ -62,8 +62,9 @@ Related spec: [client/specs/002-conventions.md](../../client/specs/002-conventio
 
    For a kept candidate, code computes `evidence_start_line` / `evidence_end_line` from where the snippet was found and
    clamps `confidence` to 0..1. Dropped candidates are never stored; their number is returned as `dropped`.
-7. **Re-scan keeps accepted candidates.** In one transaction: delete the repo's candidates with `accepted = false`,
-   insert the new ones. Accepted candidates stay unchanged.
+7. **Re-scan adds.** Accepted and pending (`accepted = false`) candidates stay unchanged; the new ones are added in one
+   transaction. A new candidate that repeats any existing one is dropped (rule 6, known rules). The transaction locks
+   the repo row and skips a rule that a concurrent scan added meanwhile; such a row counts in `dropped`.
 8. **Commit.** Each new candidate stores `commit_sha` = `getIndexState(repoId).lastIndexedSha`, so the GitHub link points
    at the code the model saw. The client builds the link:
    `https://github.com/{full_name}/blob/{commit_sha}/{path}#L{start}-L{end}`.
@@ -166,7 +167,7 @@ Existing columns stay. Old rows (there are none in practice) keep `NULL` in the 
 - ✅ **AC-C7** Files come from `getConventionSamples` plus the root configs; the model is called exactly once per scan, with the model resolved for `conventions`.
 - ✅ **AC-C9** The skill has `type=convention`, `source=extracted`, `enabled=true`, `evidence_files`, version 1. A review run of an agent with this skill linked shows it in the trace's skills block.
 - ✅ **AC-C11** Not indexed → 409 with a clear message and no model call. A model error → 502 with the reason; the existing candidates stay unchanged.
-- ✅ **AC-C12** Re-scan deletes only non-accepted candidates. New candidates repeat neither accepted ones nor rules of existing `type=convention` skills.
+- ✅ **AC-C12** Re-scan keeps accepted and pending candidates and adds the new ones. New candidates repeat neither existing candidates (accepted or pending) nor rules of existing `type=convention` skills.
 - ✅ **AC-C14** The contracts are updated in both vendored copies.
 
 AC-C8, AC-C10 and AC-C13 are UI criteria: see the client spec.

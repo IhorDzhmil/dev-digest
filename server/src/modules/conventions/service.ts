@@ -5,6 +5,7 @@ import type {
   CreateSkillFromConventions,
   FeatureModelChoice,
   LLMProvider,
+  LlmCallEvent,
   Skill,
 } from '@devdigest/shared';
 import { AppError, ExternalServiceError, NotFoundError, ValidationError } from '../../platform/errors.js';
@@ -18,7 +19,7 @@ import {
   type SentFile,
 } from './domain.js';
 import { CONVENTION_SCHEMA_NAME, ConventionExtraction, buildExtractionMessages } from './prompt.js';
-import type { CheckoutFiles, ConventionIntel, ConventionsRepository, NewConvention } from './ports.js';
+import type { CheckoutFiles, ConventionIntel, ConventionsRepository, NewConvention, ScanLog } from './ports.js';
 
 export interface ConventionsDeps {
   conventions: ConventionsRepository;
@@ -33,6 +34,14 @@ export interface ConventionsDeps {
 const SAMPLE_FILES = 12;
 /** One model call can take 30-90 s; the scan route waits this long. */
 const SCAN_TIMEOUT_MS = 120_000;
+/**
+ * Output cap of the scan call. A full answer is 1-3k tokens; without a cap a model that loops
+ * in JSON mode writes until its own maximum (seen: 131k tokens, 7.6 min, on deepseek-v4-flash).
+ */
+const SCAN_MAX_TOKENS = 8_000;
+
+/** Used when the caller passes no logger. */
+const SILENT: ScanLog = { info: () => {}, warn: () => {} };
 
 /** Conventions: scan a repo, keep the checked candidates, turn accepted ones into a skill. */
 export class ConventionsService {
@@ -44,7 +53,8 @@ export class ConventionsService {
     return { items, scanned_at: newestCreatedAt(items) };
   }
 
-  async scan(workspaceId: string, repoId: string): Promise<ConventionScanResult> {
+  /** `log` receives the scan's progress: start, every LLM try, and the outcome. */
+  async scan(workspaceId: string, repoId: string, log: ScanLog = SILENT): Promise<ConventionScanResult> {
     const repo = await this.repo(workspaceId, repoId);
     const samples = repo.clonePath
       ? await this.deps.repoIntel.getConventionSamples(repoId, SAMPLE_FILES)
@@ -69,17 +79,19 @@ export class ConventionsService {
       if (content !== null) sent.push({ path: name, content: truncateForPrompt(content) });
     }
 
+    // Every candidate of the repo is known, pending ones too: a re-scan adds, it does not replace.
     const existing = await this.deps.conventions.list(workspaceId, repoId);
     const knownRules = [
-      ...existing.filter((c) => c.accepted).map((c) => c.rule),
+      ...existing.map((c) => c.rule),
       ...(await this.deps.conventions.listConventionSkillBodies(workspaceId)).flatMap(skillRulesFromBody),
     ];
 
     // Nothing is written before the model answers: a failure leaves the list as it was.
-    const extracted = await this.callModel(workspaceId, sent, knownRules);
-    const { kept, dropped } = checkCandidates(extracted, sent, knownRules);
+    const extracted = await this.callModel(workspaceId, sent, knownRules, { repoId, log });
+    const checked = checkCandidates(extracted, sent, knownRules);
+    const kept = checked.kept;
 
-    await this.deps.conventions.replaceNotAccepted(
+    const added = await this.deps.conventions.addCandidates(
       workspaceId,
       repoId,
       kept.map((c): NewConvention => ({
@@ -93,7 +105,21 @@ export class ConventionsService {
         commitSha,
       })),
     );
+    // A rule another scan added meanwhile is skipped by the repository: count it as dropped too.
+    const dropped = checked.dropped + (kept.length - added);
     const items = await this.deps.conventions.list(workspaceId, repoId);
+    log.info(
+      {
+        repoId,
+        returned: extracted.length,
+        kept: kept.length,
+        dropped,
+        added,
+        pendingKept: existing.filter((c) => !c.accepted).length,
+        total: items.length,
+      },
+      'conventions scan: saved',
+    );
     return { items, sample_files: sampleFiles, dropped };
   }
 
@@ -148,21 +174,56 @@ export class ConventionsService {
     workspaceId: string,
     files: SentFile[],
     knownRules: string[],
+    ctx: { repoId: string; log: ScanLog },
   ): Promise<RawConvention[]> {
+    const { repoId, log } = ctx;
+    const started = performance.now();
+    const elapsedMs = () => Math.round(performance.now() - started);
+    let model: string | undefined;
     try {
       const choice = await this.deps.resolveModel(workspaceId);
+      model = choice.model;
       const provider = await this.deps.llm(choice.provider);
+      const messages = buildExtractionMessages({ files, knownRules });
+      log.info(
+        {
+          repoId,
+          provider: choice.provider,
+          model: choice.model,
+          files: files.length,
+          promptBytes: messages.reduce((n, m) => n + Buffer.byteLength(m.content), 0),
+          knownRules: knownRules.length,
+          timeoutMs: SCAN_TIMEOUT_MS,
+          maxTokens: SCAN_MAX_TOKENS,
+        },
+        'conventions scan: model call started',
+      );
       const result = await provider.completeStructured({
         model: choice.model,
         schema: ConventionExtraction,
         schemaName: CONVENTION_SCHEMA_NAME,
-        messages: buildExtractionMessages({ files, knownRules }),
+        messages,
         timeoutMs: SCAN_TIMEOUT_MS,
+        maxTokens: SCAN_MAX_TOKENS,
+        onEvent: (event) => logLlmEvent(log, repoId, event, elapsedMs()),
       });
+      log.info(
+        {
+          repoId,
+          model: result.model,
+          elapsedMs: elapsedMs(),
+          attempts: result.attempts,
+          tokensIn: result.tokensIn,
+          tokensOut: result.tokensOut,
+          costUsd: result.costUsd,
+        },
+        'conventions scan: model call finished',
+      );
       return result.data.conventions;
     } catch (err) {
-      if (err instanceof AppError) throw err;
       const reason = err instanceof Error ? err.message : String(err);
+      log.warn({ repoId, model, elapsedMs: elapsedMs(), reason }, 'conventions scan: model call failed');
+      if (err instanceof AppError) throw err;
       throw new ExternalServiceError(`Convention scan failed: ${reason}`);
     }
   }
@@ -177,6 +238,16 @@ export class ConventionsService {
 /** Newest `created_at` (ISO strings sort by time); null when there are no candidates. */
 function newestCreatedAt(items: ConventionCandidate[]): string | null {
   return items.reduce<string | null>((max, c) => (max === null || c.created_at > max ? c.created_at : max), null);
+}
+
+/** One line per HTTP try and parse round; errors and non-2xx answers as warnings. */
+function logLlmEvent(log: ScanLog, repoId: string, event: LlmCallEvent, elapsedMs: number): void {
+  const fields = { repoId, elapsedMs, ...event };
+  if (event.type === 'http_error' || (event.type === 'http_response' && event.status >= 400)) {
+    log.warn(fields, `conventions scan: llm ${event.type}`);
+  } else {
+    log.info(fields, `conventions scan: llm ${event.type}`);
+  }
 }
 
 function notIndexed(): AppError {
