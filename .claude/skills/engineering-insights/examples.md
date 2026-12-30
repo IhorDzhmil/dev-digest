@@ -29,7 +29,7 @@ Test for every entry: *if it would be obvious to anyone reading the code — don
 
 **❌** `Fixed a bug in the review page.` — changelog, not a lesson.
 
-**❌** `Use pnpm in client.` — already in CLAUDE.md → duplicate.
+**❌** `Use pnpm in client.` — already in AGENTS.md → duplicate.
 
 ## What Doesn't Work — the section people skip
 
@@ -50,7 +50,7 @@ Test for every entry: *if it would be obvious to anyone reading the code — don
 
 Task: added a column to `reviews`, UI showed nothing.
 
-1. Candidate "migrations aren't applied on boot" → already in root CLAUDE.md Gotchas → **dropped**.
+1. Candidate "migrations aren't applied on boot" → already in root AGENTS.md Gotchas → **dropped**.
 2. Candidate "`db:generate` silently produced an empty migration because the schema file wasn't exported from the schema index" → non-obvious, evidenced → **What Doesn't Work** in `server/INSIGHTS.md`.
 3. Candidate "TanStack Query kept stale data, needed to invalidate `['review', id]`" → **Recurring Errors & Fixes** in `client/INSIGHTS.md`.
 4. Session Note in `server/INSIGHTS.md` (root cause lives there) + a one-line pointer in `client/INSIGHTS.md`.

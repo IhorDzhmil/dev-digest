@@ -51,7 +51,7 @@ Go through the session and ask, per section:
 1. **Actionable cold:** could an agent with no session context act on it without investigating?
 2. **Non-obvious:** *if it would be obvious to anyone reading the code — don't write it.*
 3. **Evidenced:** there is a `path:line (symbol)`, a command + its output, or a measured number.
-4. **New:** not already in CLAUDE.md / the part's CLAUDE.md / an existing entry (grep the target file first).
+4. **New:** not already in AGENTS.md / the part's AGENTS.md / an existing entry (grep the target file first).
 5. **Specific:** names the concrete file, API, version, limit. "be careful with async" is noise.
 6. **Safe:** no secrets, tokens, private URLs, personal data.
 
@@ -112,5 +112,5 @@ or `Insights: nothing worth recording (0 entries).`
 
 ## Maintenance — suggest, never do it yourself
 
-- An entry has become a stable rule → suggest promoting it to `<part>/CLAUDE.md` → Gotchas.
+- An entry has become a stable rule → suggest promoting it to `<part>/AGENTS.md` → Gotchas.
 - A file grows past ~300 lines, or entries contradict each other → tell the user; pruning is a human task.

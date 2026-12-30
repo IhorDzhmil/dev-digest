@@ -67,6 +67,20 @@ describe("AC-C5 Run Trace drawer — COST tile", () => {
     expect(screen.getByText("$0.0013")).toBeInTheDocument();
   });
 
+  it("AC-S21: shows the skill tokens, and an old trace without them shows the block alone", () => {
+    const withTokens = { ...TRACE, prompt_assembly: { ...TRACE.prompt_assembly, skills_tokens: 412 } };
+    for (const [trace, label] of [
+      [withTokens, "Skills (dynamic) · 412 tokens"],
+      [TRACE, "Skills (dynamic)"],
+    ] as const) {
+      traceState.current = trace;
+      renderWithIntl(<RunTraceDrawer runId="r1" onClose={() => {}} />);
+      fireEvent.click(screen.getByText("Prompt assembly"));
+      expect(screen.getByText(label)).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
   it("AC-C5: an old trace without cost_usd shows '—' in the COST tile", () => {
     renderWithIntl(<RunTraceDrawer runId="r1" agentName="Security" prNumber={482} onClose={() => {}} />);
     expect(screen.getByText("COST")).toBeInTheDocument();

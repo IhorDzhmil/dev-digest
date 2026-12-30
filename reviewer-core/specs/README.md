@@ -8,4 +8,4 @@ name it `<NNN>-<slug>.md`, and add it to the index below. Keep the status curren
 
 | # | Spec | Status |
 |---|------|--------|
-| — | _none yet_ | — |
+| 002 | [Skills](002-skills.md) | done |

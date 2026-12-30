@@ -2,6 +2,7 @@ import { and, desc, eq, notExists, sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.js';
 import * as t from '../../../db/schema.js';
 import type { RunSummary, RunTrace } from '@devdigest/shared';
+import type { ActiveRun, RunCompletion } from '../ports.js';
 
 // ---- in-flight / history --------------------------------------------------
 
@@ -11,7 +12,7 @@ export async function activeRunsForPull(
   db: Db,
   workspaceId: string,
   prId: string,
-): Promise<{ run_id: string; agent_id: string | null; agent_name: string | null; ran_at: string | null }[]> {
+): Promise<ActiveRun[]> {
   const rows = await db
     .select({
       id: t.agentRuns.id,
@@ -80,38 +81,61 @@ export async function deleteAgentRun(
   workspaceId: string,
   runId: string,
 ): Promise<boolean> {
-  await db
-    .delete(t.reviews)
-    .where(and(eq(t.reviews.runId, runId), eq(t.reviews.workspaceId, workspaceId)));
-  const rows = await db
-    .delete(t.agentRuns)
-    .where(and(eq(t.agentRuns.id, runId), eq(t.agentRuns.workspaceId, workspaceId)))
-    .returning({ id: t.agentRuns.id, multiRunId: t.agentRuns.multiRunId });
-  const multiRunId = rows[0]?.multiRunId;
-  if (multiRunId) {
-    // Drop the batch once its last run is gone — an empty batch would
-    // otherwise become the PR's "latest" and blank the findings counters.
-    await db
-      .delete(t.multiAgentRuns)
-      .where(
-        and(
-          eq(t.multiAgentRuns.id, multiRunId),
-          eq(t.multiAgentRuns.workspaceId, workspaceId),
-          notExists(
-            db.select({ one: sql`1` }).from(t.agentRuns).where(eq(t.agentRuns.multiRunId, multiRunId)),
+  return db.transaction(async (tx) => {
+    await tx
+      .delete(t.reviews)
+      .where(and(eq(t.reviews.runId, runId), eq(t.reviews.workspaceId, workspaceId)));
+    const rows = await tx
+      .delete(t.agentRuns)
+      .where(and(eq(t.agentRuns.id, runId), eq(t.agentRuns.workspaceId, workspaceId)))
+      .returning({ id: t.agentRuns.id, multiRunId: t.agentRuns.multiRunId });
+    const multiRunId = rows[0]?.multiRunId;
+    if (multiRunId) {
+      // Drop the batch once its last run is gone — an empty batch would
+      // otherwise become the PR's "latest" and blank the findings counters.
+      await tx
+        .delete(t.multiAgentRuns)
+        .where(
+          and(
+            eq(t.multiAgentRuns.id, multiRunId),
+            eq(t.multiAgentRuns.workspaceId, workspaceId),
+            notExists(
+              tx
+                .select({ one: sql`1` })
+                .from(t.agentRuns)
+                .where(eq(t.agentRuns.multiRunId, multiRunId)),
+            ),
           ),
-        ),
-      );
-  }
+        );
+    }
+    return rows.length > 0;
+  });
+}
+
+export async function runExists(db: Db, workspaceId: string, runId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: t.agentRuns.id })
+    .from(t.agentRuns)
+    .where(and(eq(t.agentRuns.id, runId), eq(t.agentRuns.workspaceId, workspaceId)));
   return rows.length > 0;
 }
 
 /** Mark a still-running run as cancelled (no-op if it already finished). */
-export async function cancelRunIfRunning(db: Db, runId: string): Promise<boolean> {
+export async function cancelRunIfRunning(
+  db: Db,
+  workspaceId: string,
+  runId: string,
+): Promise<boolean> {
   const rows = await db
     .update(t.agentRuns)
     .set({ status: 'cancelled' })
-    .where(and(eq(t.agentRuns.id, runId), eq(t.agentRuns.status, 'running')))
+    .where(
+      and(
+        eq(t.agentRuns.id, runId),
+        eq(t.agentRuns.workspaceId, workspaceId),
+        eq(t.agentRuns.status, 'running'),
+      ),
+    )
     .returning({ id: t.agentRuns.id });
   return rows.length > 0;
 }
@@ -129,70 +153,51 @@ export async function reapStaleRunningRuns(db: Db): Promise<number> {
 
 // ---- observability: agent_runs + run_traces -------------------------------
 
-/** Create a multi_agent_runs row (= one review, one POST /pulls/:id/review); returns its id. */
-export async function createMultiAgentRun(
-  db: Db,
-  values: { workspaceId: string; prId: string },
-): Promise<string> {
-  const [row] = await db
-    .insert(t.multiAgentRuns)
-    .values({ workspaceId: values.workspaceId, prId: values.prId })
-    .returning({ id: t.multiAgentRuns.id });
-  return row!.id;
-}
-
-/** Create an agent_runs row in `running` state; returns its id (= the runId). */
-export async function createAgentRun(
+/**
+ * Start one review: a `multi_agent_runs` row plus one `running` agent_runs row
+ * per agent, all or nothing. Returns the run ids in the order of `agents`.
+ */
+export async function startReviewRuns(
   db: Db,
   values: {
     workspaceId: string;
-    agentId: string | null;
     prId: string;
-    provider: string | null;
-    model: string | null;
-    /** The review (multi_agent_runs row) this run belongs to. */
-    multiRunId?: string | null;
+    agents: { id: string; provider: string; model: string }[];
   },
-): Promise<string> {
-  const [row] = await db
-    .insert(t.agentRuns)
-    .values({
-      workspaceId: values.workspaceId,
-      agentId: values.agentId,
-      prId: values.prId,
-      provider: values.provider,
-      model: values.model,
-      multiRunId: values.multiRunId ?? null,
-      status: 'running',
-      source: 'local',
-    })
-    .returning({ id: t.agentRuns.id });
-  return row!.id;
+): Promise<string[]> {
+  const { workspaceId, prId, agents } = values;
+  return db.transaction(async (tx) => {
+    const [batch] = await tx
+      .insert(t.multiAgentRuns)
+      .values({ workspaceId, prId })
+      .returning({ id: t.multiAgentRuns.id });
+    const runIds: string[] = [];
+    for (const agent of agents) {
+      const [run] = await tx
+        .insert(t.agentRuns)
+        .values({
+          workspaceId,
+          agentId: agent.id,
+          prId,
+          provider: agent.provider,
+          model: agent.model,
+          multiRunId: batch!.id,
+          status: 'running',
+          source: 'local',
+          // now() is fixed for the whole transaction; the history sorts by this.
+          ranAt: sql`clock_timestamp()`,
+        })
+        .returning({ id: t.agentRuns.id });
+      runIds.push(run!.id);
+    }
+    return runIds;
+  });
 }
 
 export async function completeAgentRun(
   db: Db,
   runId: string,
-  values: {
-    status: 'done' | 'failed' | 'cancelled';
-    durationMs: number;
-    tokensIn: number;
-    tokensOut: number;
-    findingsCount: number;
-    grounding: string;
-    /** Review score (0-100); null on failed/cancelled runs. */
-    score?: number | null;
-    /** Findings that tripped the agent's gate; 0 on failed/cancelled runs. */
-    blockers?: number | null;
-    /** Failure reason (status='failed') / cancellation note. Null clears it. */
-    error?: string | null;
-    /** Total LLM cost in USD; null when unknown (failed/cancelled runs). */
-    costUsd?: number | null;
-    /** Kept findings per severity; null on failed/cancelled runs. */
-    criticalCount?: number | null;
-    warningCount?: number | null;
-    suggestionCount?: number | null;
-  },
+  values: RunCompletion,
 ): Promise<void> {
   await db
     .update(t.agentRuns)
@@ -222,7 +227,15 @@ export async function saveRunTrace(db: Db, runId: string, trace: RunTrace): Prom
     .onConflictDoUpdate({ target: t.runTraces.runId, set: { trace } });
 }
 
-export async function getRunTrace(db: Db, runId: string): Promise<RunTrace | undefined> {
-  const [row] = await db.select().from(t.runTraces).where(eq(t.runTraces.runId, runId));
+export async function getRunTrace(
+  db: Db,
+  workspaceId: string,
+  runId: string,
+): Promise<RunTrace | undefined> {
+  const [row] = await db
+    .select({ trace: t.runTraces.trace })
+    .from(t.runTraces)
+    .innerJoin(t.agentRuns, eq(t.agentRuns.id, t.runTraces.runId))
+    .where(and(eq(t.runTraces.runId, runId), eq(t.agentRuns.workspaceId, workspaceId)));
   return row ? (row.trace as RunTrace) : undefined;
 }

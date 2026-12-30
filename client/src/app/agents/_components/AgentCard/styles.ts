@@ -6,8 +6,8 @@ export const s = {
     padding: 14,
     borderRadius: 8,
     cursor: "pointer",
-    border: "1px solid " + (active ? "var(--border-strong)" : "var(--border)"),
-    background: active ? "var(--bg-hover)" : "var(--bg-elevated)",
+    border: "1px solid " + (active ? "var(--accent)" : "var(--border)"),
+    background: active ? "var(--accent-bg)" : "var(--bg-elevated)",
     opacity: enabled ? 1 : 0.6,
     marginBottom: 10,
   }),
@@ -39,7 +39,8 @@ export const s = {
     overflow: "hidden",
     textOverflow: "ellipsis",
   } satisfies CSSProperties,
-  metaRow: { display: "flex", alignItems: "center", gap: 8 } satisfies CSSProperties,
+  /** Model chip, then the skills badge on its own line at the bottom. */
+  metaRow: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 } satisfies CSSProperties,
   modelChip: (color: string): CSSProperties => ({
     fontSize: 12,
     fontWeight: 600,

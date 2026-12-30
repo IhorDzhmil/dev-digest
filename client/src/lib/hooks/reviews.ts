@@ -34,6 +34,33 @@ export function usePrActiveRuns(prId: string | null | undefined) {
   });
 }
 
+/** Re-check the in-flight runs now instead of waiting for the next poll. */
+export function useRefreshActiveRuns(prId: string | null | undefined) {
+  const qc = useQueryClient();
+  return React.useCallback(() => {
+    if (prId) qc.invalidateQueries({ queryKey: ["pr-active-runs", prId] });
+  }, [qc, prId]);
+}
+
+/** Refresh the run history and reviews once a run leaves the active list (done,
+   failed or cancelled). Call it at page level, so it works on every tab. */
+export function useRefreshOnRunFinish(prId: string | null | undefined) {
+  const qc = useQueryClient();
+  const { data: activeRuns } = usePrActiveRuns(prId);
+  const seen = React.useRef<{ prId: typeof prId; ids: string[] }>({ prId, ids: [] });
+
+  React.useEffect(() => {
+    if (!activeRuns) return;
+    const ids = activeRuns.map((r) => r.run_id);
+    const previous = seen.current.prId === prId ? seen.current.ids : [];
+    seen.current = { prId, ids };
+    if (previous.some((id) => !ids.includes(id))) {
+      qc.invalidateQueries({ queryKey: ["pr-runs", prId] });
+      qc.invalidateQueries({ queryKey: ["reviews", prId] });
+    }
+  }, [activeRuns, prId, qc]);
+}
+
 // ---- Full run history for a PR (every agent_runs row, any status) ----
 /** All runs for a PR — done, failed (with error), cancelled, running. Survives
    reload (DB-backed). Polls while anything is running so it self-updates. */
@@ -130,6 +157,8 @@ export function useRunReview() {
         ...(all ? { all } : {}),
       }),
     onSuccess: (_d, { prId }) => {
+      qc.invalidateQueries({ queryKey: ["pr-active-runs", prId] });
+      qc.invalidateQueries({ queryKey: ["pr-runs", prId] });
       qc.invalidateQueries({ queryKey: ["reviews", prId] });
     },
   });

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: promotes-helper-to-shared
+expected_outcome: |
+  relativeTime moves to a topic-named shared file, all imports are updated, the modal does not import from the route, and the old violation is reported but not refactored.

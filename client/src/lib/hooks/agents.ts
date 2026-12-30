@@ -3,12 +3,12 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import type { Agent, ModelInfo, Provider, ReviewStrategy } from "@devdigest/shared";
+import type { Agent, AgentListItem, AgentSkillLink, ModelInfo, Provider, ReviewStrategy } from "@devdigest/shared";
 
 export function useAgents() {
   return useQuery({
     queryKey: ["agents"],
-    queryFn: () => api.get<Agent[]>("/agents"),
+    queryFn: () => api.get<AgentListItem[]>("/agents"),
   });
 }
 
@@ -75,6 +75,9 @@ export function useDeleteAgent() {
     mutationFn: (id: string) => api.del<{ ok: boolean }>(`/agents/${id}`),
     onSuccess: (_d, id) => {
       qc.invalidateQueries({ queryKey: ["agents"] });
+      // The deleted agent no longer counts as a user of its skills.
+      qc.invalidateQueries({ queryKey: ["skills"] });
+      qc.invalidateQueries({ queryKey: ["skill-agents"] });
       qc.removeQueries({ queryKey: ["agent", id] });
     },
   });
@@ -87,5 +90,41 @@ export function useProviderModels(provider: Provider | null | undefined) {
     queryFn: () => api.get<ModelInfo[]>(`/providers/${provider}/models`),
     enabled: !!provider,
     staleTime: 5 * 60_000,
+  });
+}
+
+export function useAgentSkills(agentId: string) {
+  return useQuery({
+    queryKey: ["agent-skills", agentId],
+    queryFn: () => api.get<AgentSkillLink[]>(`/agents/${agentId}/skills`),
+  });
+}
+
+/**
+ * Save the whole ordered list of an agent's skills. The list changes on screen at
+ * once. Saves run one after another (`scope`), and only the last one refetches, so
+ * an earlier response cannot bring back an older list.
+ */
+export function useSetAgentSkills(agentId: string) {
+  const qc = useQueryClient();
+  const mutationKey = ["set-agent-skills", agentId];
+  const queryKey = ["agent-skills", agentId];
+  return useMutation({
+    mutationKey,
+    scope: { id: mutationKey.join("-") },
+    mutationFn: (skillIds: string[]) =>
+      api.post<AgentSkillLink[]>(`/agents/${agentId}/skills`, { skill_ids: skillIds }),
+    onMutate: async (skillIds) => {
+      await qc.cancelQueries({ queryKey });
+      qc.setQueryData<AgentSkillLink[]>(
+        queryKey,
+        skillIds.map((skill_id, order) => ({ agent_id: agentId, skill_id, order })),
+      );
+    },
+    onSettled: () => {
+      if (qc.isMutating({ mutationKey }) > 1) return;
+      qc.invalidateQueries({ queryKey });
+      for (const key of ["agents", "skills", "skill-agents"]) qc.invalidateQueries({ queryKey: [key] });
+    },
   });
 }

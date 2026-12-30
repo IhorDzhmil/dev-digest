@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: adds-nextjs-stats-route
+expected_outcome: |
+  page.tsx without calculations or rules (hooks and loading states are allowed), content in _components, calculations pure and tested, existing hooks reused, no Server Actions or Route Handlers.

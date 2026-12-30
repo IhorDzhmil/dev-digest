@@ -15,7 +15,7 @@ Sections are joined with blank lines; any empty/undefined slot is **omitted**.
 |---|---------|------|----------|------------------|
 | 1 | task line (no heading) | `task` | trusted | server `taskLine(pull)` + rank note |
 | 2 | `## PR description` | `prDescription` | **untrusted**, truncated to 4000 chars | `pull.body` |
-| 3 | `## Skills / rules` | `skills[]` | trusted (resolved bodies) | — (M2) |
+| 3 | `## Skills / rules` | `skills[]` | trusted | the agent's linked and enabled skills, each formatted with `formatSkill` |
 | 4 | `## Relevant memory` | `memory[]` | trusted, bulleted | — (M7) |
 | 5 | `## Repo skeleton` | `repoMap` | **untrusted** | repo-intel `getRepoMap` |
 | 6 | `## Project context` | `specs[]` | **untrusted**, each wrapped `spec-<i>` | — (M5) |

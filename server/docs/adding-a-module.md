@@ -16,8 +16,11 @@ same path works under tsx, the bundler, and vitest).
    }
    ```
    Reuse `IdParams` (`../_shared/schemas.js`) and `getContext` (`../_shared/context.js`).
-2. Put orchestration in `service.ts` (constructed with the `Container`) and Drizzle
-   queries in `repository.ts`. Scope every query by `workspaceId`.
+2. Put orchestration in `service.ts` and Drizzle queries in `repository.ts`, which implements
+   an interface from `ports.ts`. Scope every query by `workspaceId`. The service takes an explicit
+   `deps` object of ports, never the `Container`; build it in a `<name>Service` getter in
+   `src/platform/container.ts` and call `container.<name>Service` from the route.
+   Small example: `src/modules/workspace/`.
 3. Register it: one import + one entry in `src/modules/index.ts`.
 4. New tables: add them in `src/db/schema/<area>.ts`, re-export from `src/db/schema.ts`,
    then `pnpm db:generate && pnpm db:migrate`.
@@ -25,7 +28,7 @@ same path works under tsx, the bundler, and vitest).
    `src/vendor/shared/contracts/` **and** the mirror in `client/src/vendor/shared/`.
 6. Background work → register a job handler on `container.jobs` (see
    `RepoService.registerCloneJobHandler`) and `enqueue` it; don't block the request.
-7. Cross-module data → expose it through the container (as `agentsRepo` / `repoIntel` do),
+7. Cross-module data → inject it in `container.ts` (as `agentsRepo` / `repoIntel` in `reviewService`),
    never import another module's internals.
 
 ## Tests

@@ -1,7 +1,6 @@
 import type { FindingActionKind } from '@devdigest/shared';
 import { AppError, NotFoundError } from '../../platform/errors.js';
-import type { ReviewRepository } from './repository.js';
-import { findingRowToDto, type ReviewDtoFinding } from './helpers.js';
+import type { ReviewDtoFinding, ReviewRepository } from './ports.js';
 
 /**
  * Finding actions available in the starter: accept / dismiss. These decisions
@@ -14,21 +13,10 @@ export async function actOnFinding(
   findingId: string,
   action: FindingActionKind,
 ): Promise<{ finding: ReviewDtoFinding }> {
-  const ctx = await repo.findingContext(findingId);
-  if (!ctx || ctx.pull.workspaceId !== workspaceId) {
-    throw new NotFoundError('Finding not found');
+  if (action !== 'accept' && action !== 'dismiss') {
+    throw new AppError('invalid_action', `Action '${action}' is not available in the starter`, 400);
   }
-
-  switch (action) {
-    case 'accept': {
-      const row = await repo.setFindingAccepted(findingId, new Date());
-      return { finding: findingRowToDto(row!) };
-    }
-    case 'dismiss': {
-      const row = await repo.setFindingDismissed(findingId, new Date());
-      return { finding: findingRowToDto(row!) };
-    }
-    default:
-      throw new AppError('invalid_action', `Action '${action}' is not available in the starter`, 400);
-  }
+  const finding = await repo.decideFinding(workspaceId, findingId, action, new Date());
+  if (!finding) throw new NotFoundError('Finding not found');
+  return { finding };
 }

@@ -11,7 +11,7 @@ import { eq } from 'drizzle-orm';
 import { startPg, dockerAvailable, type PgFixture } from './helpers/pg.js';
 import { seed } from '../src/db/seed.js';
 import * as t from '../src/db/schema.js';
-import { RepoIntelRepository } from '../src/modules/repo-intel/repository.js';
+import { DrizzleRepoIntelRepository } from '../src/modules/repo-intel/repository.js';
 import { MAX_INDEXED_NAME_LEN } from '../src/db/schema/context.js';
 
 const hasDocker = await dockerAvailable();
@@ -20,7 +20,7 @@ const d = hasDocker ? describe : describe.skip;
 d('symbols/references: oversized indexed names are clamped, never crash the insert', () => {
   let pg: PgFixture;
   let repoId: string;
-  let repo: RepoIntelRepository;
+  let repo: DrizzleRepoIntelRepository;
 
   beforeAll(async () => {
     pg = await startPg();
@@ -31,28 +31,32 @@ d('symbols/references: oversized indexed names are clamped, never crash the inse
       .values({ workspaceId: ws!.id, owner: 'acme', name: 'big', fullName: 'acme/big' })
       .returning();
     repoId = r!.id;
-    repo = new RepoIntelRepository(pg.handle.db);
+    repo = new DrizzleRepoIntelRepository(pg.handle.db);
   });
   afterAll(async () => {
     await pg?.stop();
   });
 
-  it('insertSymbols clamps a 5 KB name (would otherwise exceed the btree limit)', async () => {
+  it('replaceIndex clamps a 5 KB symbol name (would otherwise exceed the btree limit)', async () => {
     const hugeName = 'x'.repeat(5000); // far over the ~2704-byte btree maximum
     await expect(
-      repo.insertSymbols([
-        {
-          repoId,
-          path: 'src/big.ts',
-          name: hugeName,
-          kind: 'function',
-          line: 1,
-          endLine: 1,
-          exported: false,
-          signature: null,
-          contentHash: 'h1',
-        },
-      ]),
+      repo.replaceIndex(repoId, {
+        symbols: [
+          {
+            repoId,
+            path: 'src/big.ts',
+            name: hugeName,
+            kind: 'function',
+            line: 1,
+            endLine: 1,
+            exported: false,
+            signature: null,
+            contentHash: 'h1',
+          },
+        ],
+        references: [],
+        graph: null,
+      }),
     ).resolves.toBeUndefined();
 
     const [row] = await pg.handle.db
@@ -62,12 +66,16 @@ d('symbols/references: oversized indexed names are clamped, never crash the inse
     expect(row!.name).toHaveLength(MAX_INDEXED_NAME_LEN);
   });
 
-  it('insertReferences clamps a 5 KB to_symbol', async () => {
+  it('replaceIndex clamps a 5 KB to_symbol', async () => {
     const hugeRef = 'y'.repeat(5000);
     await expect(
-      repo.insertReferences([
-        { repoId, fromPath: 'src/big.ts', toSymbol: hugeRef, line: 2, contentHash: 'h2' },
-      ]),
+      repo.replaceIndex(repoId, {
+        symbols: [],
+        references: [
+          { repoId, fromPath: 'src/big.ts', toSymbol: hugeRef, line: 2, contentHash: 'h2' },
+        ],
+        graph: null,
+      }),
     ).resolves.toBeUndefined();
 
     const [row] = await pg.handle.db

@@ -33,6 +33,16 @@ export function wrapUntrusted(label: string, content: string): string {
   return `<untrusted source="${label}">\n${safe}\n</untrusted>`;
 }
 
+/**
+ * One skill as a prompt block. The name heading shows the model where a skill
+ * starts. Trusted text: deliberately NOT wrapped in <untrusted>.
+ */
+export function formatSkill(skill: { name: string; description: string; body: string }): string {
+  const description = skill.description.trim();
+  const head = `### ${skill.name.trim()}`;
+  return [description ? `${head}\n${description}` : head, skill.body.trim()].join('\n\n');
+}
+
 /** Cap the PR description so a huge author body can't blow the token budget. */
 const MAX_PR_DESCRIPTION_CHARS = 4000;
 
