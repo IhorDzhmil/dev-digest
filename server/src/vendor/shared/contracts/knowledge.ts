@@ -171,15 +171,50 @@ export const CommunitySkill = z.object({
 export type CommunitySkill = z.infer<typeof CommunitySkill>;
 
 // ---- Conventions ----
+/** A rule found by the scan. Evidence is checked by code before it is stored. */
 export const ConventionCandidate = z.object({
   id: z.string(),
   rule: z.string(),
+  category: z.string().nullable(),
   evidence_path: z.string(),
   evidence_snippet: z.string(),
+  evidence_start_line: z.number().int().nullable(),
+  evidence_end_line: z.number().int().nullable(),
+  /** Indexed commit the model saw; null only for rows stored without an index state. */
+  commit_sha: z.string().nullable(),
   confidence: z.number().min(0).max(1),
   accepted: z.boolean(),
+  created_at: z.string(),
 });
 export type ConventionCandidate = z.infer<typeof ConventionCandidate>;
+
+/** Candidates of one repo. `scanned_at` = newest `created_at`; null = nothing stored. */
+export const ConventionList = z.object({
+  items: z.array(ConventionCandidate),
+  scanned_at: z.string().nullable(),
+});
+export type ConventionList = z.infer<typeof ConventionList>;
+
+/** Result of one scan: the repo's candidates after it, plus what the scan did. */
+export const ConventionScanResult = z.object({
+  items: z.array(ConventionCandidate),
+  sample_files: z.number().int(),
+  dropped: z.number().int(),
+});
+export type ConventionScanResult = z.infer<typeof ConventionScanResult>;
+
+export const UpdateConvention = z.object({ accepted: z.boolean() });
+export type UpdateConvention = z.infer<typeof UpdateConvention>;
+
+export const CreateSkillFromConventions = z.object({
+  name: z.string().trim().min(1),
+  description: z.string().trim().max(2000).optional(),
+  convention_ids: z
+    .array(z.string())
+    .min(1)
+    .refine((ids) => new Set(ids).size === ids.length, 'convention_ids must be unique'),
+});
+export type CreateSkillFromConventions = z.infer<typeof CreateSkillFromConventions>;
 
 // ---- Agents ----
 // 'openrouter' routes through the OpenAI-compatible API (OpenAIProvider with a

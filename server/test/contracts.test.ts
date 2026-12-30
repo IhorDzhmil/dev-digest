@@ -42,6 +42,35 @@ describe('skills contracts', () => {
   });
 });
 
+describe('conventions contracts', () => {
+  const candidate = {
+    id: 'c1', rule: 'Use named exports', category: 'naming', evidence_path: 'src/a.ts',
+    evidence_snippet: 'export const a = 1;', evidence_start_line: 1, evidence_end_line: 1,
+    commit_sha: 'abc', confidence: 0.8, accepted: false, created_at: '2026-12-21T00:00:00.000Z',
+  };
+
+  it('AC-C14: both vendored copies parse the same conventions payloads', async () => {
+    const server = await import('../src/vendor/shared/contracts/knowledge.js');
+    const client = await import('../../client/src/vendor/shared/contracts/knowledge.js');
+    const old = { ...candidate, category: null, evidence_start_line: null, evidence_end_line: null, commit_sha: null };
+    for (const copy of [server, client]) {
+      expect(copy.ConventionCandidate.parse(candidate)).toEqual(candidate);
+      expect(copy.ConventionCandidate.parse(old)).toEqual(old);
+      expect(copy.ConventionCandidate.safeParse({ ...candidate, created_at: undefined }).success).toBe(false);
+      expect(copy.ConventionList.parse({ items: [candidate], scanned_at: null })).toEqual({ items: [candidate], scanned_at: null });
+      expect(copy.ConventionScanResult.parse({ items: [], sample_files: 12, dropped: 3 })).toEqual({ items: [], sample_files: 12, dropped: 3 });
+      expect(copy.ConventionScanResult.safeParse({ items: [], sample_files: 1.5, dropped: 0 }).success).toBe(false);
+      expect(copy.UpdateConvention.parse({ accepted: true })).toEqual({ accepted: true });
+      expect(copy.UpdateConvention.safeParse({}).success).toBe(false);
+      expect(copy.CreateSkillFromConventions.parse({ name: 'x', convention_ids: ['a'] })).toEqual({ name: 'x', convention_ids: ['a'] });
+      expect(copy.CreateSkillFromConventions.parse({ name: 'x', description: 'd', convention_ids: ['a'] }).description).toBe('d');
+      for (const bad of [{ name: '  ', convention_ids: ['a'] }, { name: 'x', convention_ids: [] }, { name: 'x', convention_ids: ['a', 'a'] }]) {
+        expect(copy.CreateSkillFromConventions.safeParse(bad).success).toBe(false);
+      }
+    }
+  });
+});
+
 describe('AI contracts parse fixtures', () => {
   it('Review + Finding (data.jsx VERDICT/FINDINGS)', () => {
     const review = Review.parse({

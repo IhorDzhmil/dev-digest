@@ -22,7 +22,7 @@ export interface CreateSkillInput {
   description?: string;
   type: SkillType;
   body: string;
-  source?: 'manual' | 'imported_file';
+  source?: 'manual' | 'imported_file' | 'extracted';
   enabled?: boolean;
 }
 
@@ -48,7 +48,7 @@ export class SkillsService {
       type: input.type,
       source,
       body: input.body,
-      enabled: source === 'manual' && (input.enabled ?? true),
+      enabled: (source === 'manual' || source === 'extracted') && (input.enabled ?? true),
     });
   }
 

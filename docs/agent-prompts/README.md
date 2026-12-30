@@ -12,6 +12,11 @@ in the DB). The canonical, reviewable copies live next to this file:
 - [`test-quality-reviewer.md`](./test-quality-reviewer.md): not seeded; it works with the
   texts in [`skills/`](./skills/). See [`test-quality-experiment.md`](./test-quality-experiment.md).
 
+API-contract skills in [`skills/`](./skills/): `breaking-change`, `response-schema` and
+`semver-discipline` are seeded (type `rubric`, enabled, linked to no agent; bodies in
+`server/src/db/seed-skills.ts`, keep in sync). `deprecation-policy` is not seeded: import it
+with **Add Skill → Import from file**.
+
 > The DB is the source of truth at run time. These files are the human-readable
 > originals — when you change a prompt, edit the file here **and** push it to the
 > agent (`PUT /agents/:id`, which versions the change into `agent_versions`).
@@ -141,3 +146,13 @@ model's `verdict`. Keep your severities honest and the gate behaves.
 - [ ] No JSON shape / markdown layout / alternate severity scale described in prose.
 - [ ] No "return at most N findings" quota.
 - [ ] File updated here **and** pushed to the agent (versioned).
+
+## Conventions extractor prompt (not a review agent)
+
+The conventions scan (`server/src/modules/conventions/prompt.ts`) is one structured
+call, not a reviewer agent, so it has no row in `agents`. Its system prompt asks for
+house rules with a verbatim snippet from a file the model was shown, and forbids rules
+a formatter or linter already enforces, and rules already known. The schema is the
+narrow `ConventionExtraction` (`rule`, `category`, `evidence_path`, `evidence_snippet`,
+`confidence`); the server checks the evidence and sets the line numbers. Files and known
+rules are wrapped in `<untrusted>` blocks, as in the reviewer prompt above.

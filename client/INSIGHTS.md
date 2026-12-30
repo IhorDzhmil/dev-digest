@@ -37,6 +37,11 @@ _None yet._
 **Lesson:** a `Badge` without `bg`, or with `bg: var(--bg-hover)`, has the same color as any surface painted `--bg-hover`. This includes hover and selected states, so the pill shape is lost.
 **Do:** don't use `--bg-hover` as a container background where neutral badges are shown. Selected cards now use `--accent-bg` with an `--accent` border. Put new selected or hover surfaces on a token other than `--bg-hover`.
 
+### 2026-12-21 — Testing Library `findByRole` resolves on the first render: gate query-dependent buttons on load
+**Evidence:** `client/src/app/repos/[repoId]/conventions/_components/ConventionsView/ConventionsView.tsx` (`Create skill` rendered only when `list.isSuccess`) · `ConventionsView.test.tsx` AC-C3: `await findByRole(...)` then `toBeEnabled()` / `toBeDisabled()`
+**Lesson:** `findByRole` returns the button as soon as it is in the DOM. A button whose enabled state depends on fetched data is checked before the data arrives, so the test sees the empty-data state.
+**Do:** render such a button only after its query has succeeded (or make its state stable from the first render), so the first match already has the real state.
+
 ## Tool & Library Notes
 <!-- Dependency quirks; always include the version. -->
 ### 2026-12-15 — React 19: `borderColor` / `borderWidth` are shorthands too, so don't mix them with `borderLeft*`
@@ -53,6 +58,16 @@ _None yet._
 **Evidence:** `client/src/app/skills/page.tsx:2` (`"use client"`) · `next dev` → "Super expression must either be null or a function" from `recharts/es6/component/TooltipBoundingBox.js`
 **Lesson:** the `@devdigest/ui` barrel also loads the charts, and recharts class components fail in the server (RSC) bundle. `pnpm build` and the tests pass, because the production build drops the unused charts, so only `next dev` shows the error.
 **Do:** start every page or layout that imports from `@devdigest/ui` with `"use client"`, and open new routes in `next dev`, not only in a production build.
+
+### 2026-12-21 — next-intl 3.26 test messages typed `Record<string, unknown>`: vitest passes, `pnpm typecheck` fails
+**Evidence:** `client/src/test/conventions.tsx:44` (`type Messages = AbstractIntlMessages`) · with `Record<string, unknown>`: `pnpm test` green, `pnpm typecheck` → TS2322 "Type 'unknown' is not assignable to type 'string | AbstractIntlMessages'" on `NextIntlClientProvider messages`
+**Lesson:** vitest does not type-check, so a wrongly typed messages object in a test helper only shows up in `pnpm typecheck`. `messages` needs `AbstractIntlMessages` (string leaves), and a union with `Record<string, unknown>` never narrows to it.
+**Do:** type helper parameters that end up in `NextIntlClientProvider messages` as `AbstractIntlMessages` (from `next-intl`), and run `pnpm typecheck` after writing tests, not only `pnpm test`.
+
+### 2026-12-21 — TanStack Query 5: `mutate(vars, { onSuccess })` is skipped once the component unmounts
+**Evidence:** `client/node_modules/@tanstack/query-core/build/modern/mutationObserver.js:158` (`if (mutateOptions && this.hasListeners())`) · `client/src/app/repos/[repoId]/conventions/_components/CreateSkillFromConventionsModal/CreateSkillFromConventionsModal.tsx` (`onClose` not passed to `Modal` while `create.isPending`)
+**Lesson:** Callbacks passed to `mutate()` run only while the observer is mounted; hook-level `useMutation({ onSuccess })` still runs. A modal that can be closed during the request loses its navigation or toast, while the server change still happens.
+**Do:** In a window whose `mutate` callback navigates or closes it, disable Cancel and the backdrop while `isPending`, or move that side effect into the hook's own `onSuccess`.
 
 ## Recurring Errors & Fixes
 <!-- Error message → root cause → exact fix. -->

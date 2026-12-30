@@ -25,6 +25,11 @@ promote it to AGENTS.md (Gotchas). Written by the `engineering-insights` skill
 **Lesson:** Most mid-sequence failures cannot be provoked through the API, because valid input passes every step. A temporary Postgres trigger that raises on INSERT/DELETE of one table breaks the real code at exactly that step, without mocking Drizzle.
 **Do:** Wrap the call in `withFailingWrite(db, '<later table>', work, { op, when })` and assert that the earlier tables are unchanged. Run it once against the non-transactional code to see it fail.
 
+### 2026-12-22 — "Re-scan gave no result": the scan finished, but the browser had left
+**Evidence:** `server/src/modules/conventions/service.ts` (`scan` → `addCandidates` runs whatever the response does) · `server/src/modules/conventions/routes.ts:37` (`reply.raw.once('close')` + `writableFinished`) · dev log: `req-3y` had no `request completed` line, yet the DB had new rows about 4 min later
+**Lesson:** A scan is one long HTTP request. If the page is left, the TanStack mutation state is gone and the response goes to a closed socket, but the server still saves the candidates. A missing `request completed` line in pino's log means the socket closed, not that the scan hung.
+**Do:** Search the dev log for `conventions scan:` (started → `llm http_*` per try → finished/failed → saved, plus `client disconnected before the result was sent`). Check the `conventions` rows' `created_at` before assuming a scan failed.
+
 ## What Doesn't Work
 <!-- Dead ends and antipatterns. Most often skipped, most valuable. -->
 
@@ -40,6 +45,16 @@ promote it to AGENTS.md (Gotchas). Written by the `engineering-insights` skill
 **Evidence:** `server/src/modules/reviews/service.ts:120` (`runReview` → `createMultiAgentRun`) · `server/src/modules/reviews/repository/run.repo.ts:78` (`deleteAgentRun` removes the empty review) · migration `0011_lonely_risque.sql`.
 **Lesson:** Every `POST /pulls/:id/review` creates a `multi_agent_runs` row, including a single-agent run, and links each `agent_runs` row to it via `multi_run_id`. Runs created before 0011 have `multi_run_id = NULL`. PR-list `cost_usd` sums the done runs of the newest such row, and that newest row counts even while it is still running.
 **Do:** For any "per review" aggregate (cost, M7 multi-agent view, `MultiAgentRun.total_cost_usd`), group by `multi_run_id`. Do not add a parallel batch id or group by `ran_at` proximity. Any new run-deletion path must also drop the `multi_agent_runs` row once it has no runs left.
+
+### 2026-12-21 — Workspace-wide "known rules" make integration tests order-dependent
+**Evidence:** `server/src/modules/conventions/service.ts` (`scan`, known rules from `listConventionSkillBodies`) · `server/test/conventions.it.test.ts` (AC-C3 creates a `type=convention` skill, AC-C9 later scans the same workspace) · `cd server && pnpm exec vitest run test/conventions.it.test.ts` → 11 pass; the AC-C9 test alone passes, the full file fails it.
+**Lesson:** A rule of any `type=convention` skill in the workspace is dropped from every later scan, so a test that expects a rule to survive depends on which skills earlier tests created in the same workspace.
+**Do:** When a test scans in a workspace shared with other tests, use a fresh workspace or rules that no earlier test put into a skill. Do not change the known-rules check to get around it.
+
+### 2026-12-21 — Non-uuid strings in a `uuid` column make Postgres throw, not return no rows
+**Evidence:** `server/src/modules/conventions/repository.ts` (`listByIds`, UUID filter) · `server/src/vendor/shared/contracts/knowledge.ts` (`CreateSkillFromConventions.convention_ids` is a plain string array)
+**Lesson:** The contract accepts any string for `convention_ids` (the contract test uses `'a'`). Passing `'a'` into `inArray(uuid column)` fails with a 500 from Postgres.
+**Do:** Filter ids that are not uuids before querying, so an invalid id becomes a 422 from the service, not a 500 from the database.
 
 ## Tool & Library Notes
 <!-- Dependency quirks; always include the version. -->

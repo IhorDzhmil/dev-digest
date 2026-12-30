@@ -180,4 +180,18 @@ d('skills API', () => {
     const manual = await createSkill({ enabled: false });
     expect((await call('PUT', `/skills/${manual.id}`, { enabled: true })).body.vetted_at).toBeNull();
   });
+
+  it('seeds the three API-contract skills once, enabled, with version 1 and no agents', async () => {
+    await seed(pg.handle.db);
+    const names = ['breaking-change', 'response-schema', 'semver-discipline'];
+    const list: SkillListItem[] = (await call('GET', '/skills')).body;
+    const seeded = list.filter((s) => names.includes(s.name));
+    expect(seeded.map((s) => s.name).sort()).toEqual(names);
+    for (const s of seeded) {
+      expect(s).toMatchObject({ type: 'rubric', source: 'manual', enabled: true, version: 1, agent_count: 0 });
+      const v = await versions(s.id);
+      expect(v).toHaveLength(1);
+      expect(v[0]!.body).toBe((await call('GET', `/skills/${s.id}`)).body.body);
+    }
+  });
 });
