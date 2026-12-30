@@ -64,7 +64,7 @@ d('skills API', () => {
       expect((await call('DELETE', `/skills/${id}`)).status).toBe(404);
       expect((await call('GET', `/skills/${id}/versions`)).status).toBe(404);
       expect((await call('GET', `/skills/${id}/agents`)).status).toBe(404);
-      expect((await call('POST', `/skills/${id}/versions/1/restore`)).status).toBe(404);
+      expect((await call('POST', `/skills/${id}/restore`, { version: 1 })).status).toBe(404);
     }
   });
 
@@ -92,13 +92,13 @@ d('skills API', () => {
   it('AC-S4: restore adds a version and keeps the history', async () => {
     const { id } = await createSkill();
     await call('PUT', `/skills/${id}`, { body: 'v2 text' });
-    const restored = await call('POST', `/skills/${id}/versions/1/restore`);
+    const restored = await call('POST', `/skills/${id}/restore`, { version: 1 });
     expect(restored.body).toMatchObject({ version: 3, body: 'v1 text' });
-    await call('POST', `/skills/${id}/versions/1/restore`);
+    await call('POST', `/skills/${id}/restore`, { version: 1 });
     const history = await versions(id);
     expect(history.map((v) => v.version)).toEqual([3, 2, 1]);
     expect(history[0]!.message).toBe('Restored from v1');
-    expect((await call('POST', `/skills/${id}/versions/99/restore`)).status).toBe(404);
+    expect((await call('POST', `/skills/${id}/restore`, { version: 99 })).status).toBe(404);
   });
 
   it('AC-S5: parallel body updates get consecutive versions', async () => {
@@ -113,8 +113,8 @@ d('skills API', () => {
     await call('POST', `/agents/${a}/skills`, { skill_ids: [on.id, off.id] });
     await call('POST', `/agents/${b}/skills`, { skill_ids: [on.id] });
     const skills: SkillListItem[] = (await call('GET', '/skills')).body;
-    expect(skills.find((s) => s.id === on.id)!.agent_count).toBe(2);
-    expect(skills.find((s) => s.id === off.id)!.agent_count).toBe(1);
+    expect(skills.find((s) => s.id === on.id)!.agents_count).toBe(2);
+    expect(skills.find((s) => s.id === off.id)!.agents_count).toBe(1);
     const agents: AgentListItem[] = (await call('GET', '/agents')).body;
     expect(agents.find((x) => x.id === a)!.skill_count).toBe(2);
     expect(agents.find((x) => x.name === 'General Reviewer')!.skill_count).toBe(0);
@@ -188,7 +188,7 @@ d('skills API', () => {
     const seeded = list.filter((s) => names.includes(s.name));
     expect(seeded.map((s) => s.name).sort()).toEqual(names);
     for (const s of seeded) {
-      expect(s).toMatchObject({ type: 'rubric', source: 'manual', enabled: true, version: 1, agent_count: 0 });
+      expect(s).toMatchObject({ type: 'rubric', source: 'manual', enabled: true, version: 1, agents_count: 0 });
       const v = await versions(s.id);
       expect(v).toHaveLength(1);
       expect(v[0]!.body).toBe((await call('GET', `/skills/${s.id}`)).body.body);
